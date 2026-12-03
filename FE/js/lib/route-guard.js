@@ -6,6 +6,33 @@
 import { ROLES } from './constants.js';
 
 /**
+ * Periksa apakah pengguna memiliki peran Penanggung Jawab (PJ).
+ * @param {object|null|undefined} user
+ * @returns {boolean}
+ */
+export function isPenanggungJawab(user) {
+  if (!user || typeof user !== 'object') return false;
+  const roleText = String(user.role || user.roleAsli || '').trim().toLowerCase();
+  return Boolean(
+    user.isPj ||
+    user.is_pj ||
+    user.role === ROLES.PENANGGUNG_JAWAB ||
+    roleText === 'penanggung jawab' ||
+    roleText === 'penanggung_jawab' ||
+    roleText === 'pj'
+  );
+}
+
+/**
+ * Tentukan rute tujuan default setelah login berdasarkan peran pengguna.
+ * @param {object|null|undefined} user
+ * @returns {string}
+ */
+export function getDefaultRouteForUser(user) {
+  return isPenanggungJawab(user) ? '#/dashboard-pj' : '#/inventaris';
+}
+
+/**
  * Tentukan resolusi rute berdasarkan status autentikasi dan otorisasi.
  * @param {{ hash?: string, user?: object|null }} options
  * @returns {{ type: 'redirect', to: string } | { type: 'render', route: string, params?: object }}
@@ -28,24 +55,24 @@ export function resolveRoute({ hash = '', user = null } = {}) {
 
   // 2. Sudah login membuka #/login atau hash kosong / root
   if (cleanHash === '#/login' || cleanHash === '#/' || cleanHash === '' || cleanHash === '#') {
-    return { type: 'redirect', to: '#/inventaris' };
+    return { type: 'redirect', to: getDefaultRouteForUser(user) };
   }
 
   // 3. Peminjam dilarang mengakses rute pengelolaan
-  if (user.role === ROLES.PEMINJAM && cleanHash.startsWith('#/kelola')) {
+  if (!isPenanggungJawab(user) && cleanHash.startsWith('#/kelola')) {
     return { type: 'redirect', to: '#/inventaris' };
   }
 
   // 4. Pencocokan rute internal yang sah
   if (cleanHash === '#/dashboard-peminjam') {
-    if (user.role === ROLES.PENANGGUNG_JAWAB) {
+    if (isPenanggungJawab(user)) {
       return { type: 'redirect', to: '#/dashboard-pj' };
     }
     return { type: 'render', route: 'dashboard-peminjam' };
   }
 
   if (cleanHash === '#/dashboard-pj') {
-    if (user.role === ROLES.PEMINJAM) {
+    if (!isPenanggungJawab(user)) {
       return { type: 'redirect', to: '#/dashboard-peminjam' };
     }
     return { type: 'render', route: 'dashboard-pj' };

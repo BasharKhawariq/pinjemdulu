@@ -367,3 +367,56 @@ test('RangeCalendar: getToday() dapat diinjeksi via options', () => {
   todayInjected = '2026-12-01';
   assert.equal(calendar.getToday(), '2026-12-01');
 });
+
+test('RangeCalendar: memilih tanggal lebih akhir dulu lalu tanggal lebih awal otomatis menukar start/end dan menyorot tanggal di antaranya', () => {
+  const root = new MockElement();
+  const calendar = new RangeCalendar(root, {
+    ctx: { today: '2026-11-25', totalBarang: 2, bookings: [] },
+  });
+  calendar.mount();
+
+  // Pilih tanggal 30 Nov terlebih dahulu
+  calendar.dispatch({ type: 'pilih-tanggal', payload: '2026-11-30' });
+  assert.equal(calendar.state.mulai, '2026-11-30');
+  assert.equal(calendar.state.selesai, null);
+
+  let content = root.querySelector('#calendar-content').innerHTML;
+  const match27 = content.match(/<button[^>]*data-date="2026-11-27"[^>]*>/);
+  assert.ok(match27, 'Tombol 27 Nov harus ada');
+  assert.equal(match27[0].includes('disabled'), false, 'Tanggal 27 Nov harus tetap bisa dipilih meski 30 Nov sudah dipilih');
+
+  // Klik 27 Nov -> otomatis start = 27 Nov, end = 30 Nov, dan 28-29 Nov di-highlight sebagai Rentang dipinjam
+  const pick27 = calendar.dispatch({ type: 'pilih-tanggal', payload: '2026-11-27' });
+  assert.equal(pick27.accepted, true);
+  assert.equal(calendar.state.mulai, '2026-11-27');
+  assert.equal(calendar.state.selesai, '2026-11-30');
+
+  content = root.querySelector('#calendar-content').innerHTML;
+  assert.ok(content.includes('aria-label="27 Nov 2026: Mulai dipinjam"'));
+  assert.ok(content.includes('aria-label="28 Nov 2026: Rentang dipinjam"'));
+  assert.ok(content.includes('aria-label="29 Nov 2026: Rentang dipinjam"'));
+  assert.ok(content.includes('aria-label="30 Nov 2026: Selesai dipinjam"'));
+  assert.ok(content.includes('pd-cal-range-band'), 'Tanggal di antara start dan end harus di-highlight pita rentang');
+
+  // Memundurkan tanggal selesai dari 30 Nov menjadi 29 Nov menjaga 27 Nov tetap terpilih
+  const shrinkTo29 = calendar.dispatch({ type: 'pilih-tanggal', payload: '2026-11-29' });
+  assert.equal(shrinkTo29.accepted, true);
+  assert.equal(calendar.state.mulai, '2026-11-27');
+  assert.equal(calendar.state.selesai, '2026-11-29');
+
+  content = root.querySelector('#calendar-content').innerHTML;
+  // Verifikasi keterangan tanggal rata kiri & 2 baris (tanggal pinjam di atas, barang disiapkan di bawah)
+  assert.ok(content.includes('text-left'), 'Keterangan status tanggal harus rata kiri');
+  assert.match(
+    content,
+    /<span class="block text-zinc-700">Pinjam 27 Nov 2026 - 29 Nov 2026\.<\/span>\s*<span class="mt-0\.5 block text-zinc-500">Barang disiapkan 26 Nov 2026\.<\/span>/
+  );
+  // Verifikasi tombol Reset memiliki ukuran h-9 & efek hover latar abu-abu tanpa hover:bg-accent
+  const resetBtnMatch = content.match(/<button[^>]*data-action="reset-pilihan"[^>]*>/);
+  assert.ok(resetBtnMatch);
+  assert.ok(resetBtnMatch[0].includes('h-9'));
+  assert.ok(resetBtnMatch[0].includes('px-3'));
+  assert.ok(resetBtnMatch[0].includes('hover:bg-zinc-100'));
+  assert.ok(resetBtnMatch[0].includes('hover:text-zinc-900'));
+  assert.equal(resetBtnMatch[0].includes('hover:bg-accent'), false);
+});

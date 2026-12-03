@@ -225,7 +225,8 @@ export async function updateMockPengembalianStatus(id, status, extra = {}) {
     const isApprove = status === STATUS_PEMINJAMAN.DIKEMBALIKAN || status === 'dikembalikan' || status === 'selesai' || String(status).toLowerCase() === 'disetujui';
     if (isApprove) {
       const formData = new FormData();
-      formData.set('jumlah', String(extra.jumlah || extra.jumlahUnit || extra.jumlahPinjam || 1));
+      const rawJumlah = Number(extra.jumlah ?? extra.jumlahUnit ?? extra.jumlahPinjam ?? 1);
+      formData.set('jumlah', String(Number.isFinite(rawJumlah) && rawJumlah > 0 ? rawJumlah : 1));
       formData.set('tanggal', String(extra.tanggalPengembalian || extra.tanggal || new Date().toISOString().slice(0, 10)).slice(0, 10));
       formData.set('kondisi', String(extra.kondisiPengembalian || extra.kondisi || 'Baik').toLowerCase() === 'rusak' ? 'Rusak' : 'Baik');
       if (extra.sanksi) formData.set('sanksi', String(extra.sanksi));

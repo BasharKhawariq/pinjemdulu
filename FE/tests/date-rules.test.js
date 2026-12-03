@@ -214,9 +214,10 @@ test('contoh A: mulai 11-01 → getMaxEndDate = Infinity (tanpa batas)', () => {
   assert.equal(getMaxEndDate('2026-11-01', [bookingA], T), Infinity);
 });
 
-test('contoh A today 2026-10-31: earliest H+2 = 2026-11-02 → mulai 11-01 disabled, 11-02 enabled', () => {
-  assert.equal(isStartDateDisabled('2026-11-01', [bookingA], T31), true);
-  assert.equal(isStartDateDisabled('2026-11-02', [bookingA], T31), false);
+test('contoh A today 2026-10-31: booking belum lewat tenggat (selesai 10-31) → mulai 11-01 disabled, 11-02 enabled', () => {
+  const bookingHingga31 = { ...bookingA, selesai: '2026-10-31' };
+  assert.equal(isStartDateDisabled('2026-11-01', [bookingHingga31], T31), true);
+  assert.equal(isStartDateDisabled('2026-11-02', [bookingHingga31], T31), false);
 });
 
 /* ========================================================================== */
@@ -505,24 +506,22 @@ const bookingE = {
 };
 const ET = { totalBarang: 1, today: '2026-10-10' };
 
-test('baru #2: DIPINJAM selesai lewat tapi status blm TERLAMBAT — perilaku sekarang', () => {
+test('baru #2: DIPINJAM / PENGEMBALIAN lewat jatuh tempo otomatis menahan kuota sampai dikembalikan', () => {
   const bs = [bookingE];
-  // Tanggal 10-05 (hari pakai terakhir) masih 1
+  // Tanggal 10-05, 10-06, 10-08, 10-10, 10-12 semuanya masih tertahan oleh barang yang belum kembali
   assert.equal(getCommittedQuota('2026-10-05', bs, ET.today), 1);
-  // Tanggal 10-06 (buffer end) masih 1
   assert.equal(getCommittedQuota('2026-10-06', bs, ET.today), 1);
-  // Tanggal 10-08 / 10-10 / 10-11 dianggap 0 PADAHAL barang blm kembali.
-  // CATATAN: ini CELAH s/d ada mekanisme ubah status → TERLAMBAT otomatis.
-  assert.equal(getCommittedQuota('2026-10-08', bs, ET.today), 0);
-  assert.equal(getCommittedQuota('2026-10-10', bs, ET.today), 0);
-  // Akibatnya tanggal 10-08 (kurang dari H+2 = 12) masih disabled karena earliest.
-  // Tapi 10-12 akan dianggap enabled → padahal barang kemungkinan masih dipakai.
+  assert.equal(getCommittedQuota('2026-10-08', bs, ET.today), 1);
+  assert.equal(getCommittedQuota('2026-10-10', bs, ET.today), 1);
+  assert.equal(getCommittedQuota('2026-10-12', bs, ET.today), 1);
+
+  // Untuk totalBarang = 1, tanggal mendatang (H+2 = 10-12) tidak bisa dipilih karena 1 unit masih dibawa peminjam
   const opt12 = { ...ET, today: '2026-10-10' };
-  assert.equal(
-    isStartDateDisabled('2026-10-12', bs, opt12),
-    false,
-    'TANPA TERLAMBAT: 10-12 dianggap enabled, padahal barang blm tentu kembali. Harus ditangani saat baca data / backend cron.'
-  );
+  assert.equal(isStartDateDisabled('2026-10-12', bs, opt12), true);
+
+  // Untuk totalBarang = 3 (stok > 1), hanya sisa 2 unit yang dapat dipinjam; minta 3 unit ditolak
+  assert.equal(isStartDateDisabled('2026-10-12', bs, { totalBarang: 3, jumlah: 2, today: '2026-10-10' }), false);
+  assert.equal(isStartDateDisabled('2026-10-12', bs, { totalBarang: 3, jumlah: 3, today: '2026-10-10' }), true);
 });
 
 /* ========================================================================== */
@@ -719,9 +718,9 @@ test('bufferStartDate / bufferEndDate eksplisit — dihargai di atas rumus start
 /*                         Edge case: status Terlambat                        */
 /* ========================================================================== */
 
-test('Terlambat: hari pakai diperpanjang sampai today, pengecekan today+1', () => {
-  // Booking seharusnya selesai 10-05. Hari ini 10-10, status Terlambat.
-  // → Hari pakai efektif: 10-01 .. 10-10 (today). Pengecekan = 10-11.
+test('Terlambat: tetap menahan kuota pada semua tanggal mendatang hingga dikembalikan', () => {
+  // Booking seharusnya selesai 10-05. Hari ini 10-10, status Terlambat dan belum dikembalikan.
+  // → Tetap menahan kuota sampai benar-benar dikembalikan.
   const terlambat = {
     id: 't1',
     status: STATUS_PEMINJAMAN.TERLAMBAT,
@@ -732,14 +731,10 @@ test('Terlambat: hari pakai diperpanjang sampai today, pengecekan today+1', () =
   const bs = [terlambat];
   const today = '2026-10-10';
   assert.equal(getCommittedQuota('2026-10-05', bs, today), 1);
-  assert.equal(
-    getCommittedQuota('2026-10-08', bs, today),
-    1,
-    '10-08 masuk hari pakai diperpanjang'
-  );
-  assert.equal(getCommittedQuota('2026-10-10', bs, today), 1, 'today = 10-10 masuk hari pakai');
-  assert.equal(getCommittedQuota('2026-10-11', bs, today), 1, 'today+1 = 10-11 hari pengecekan');
-  assert.equal(getCommittedQuota('2026-10-12', bs, today), 0);
+  assert.equal(getCommittedQuota('2026-10-08', bs, today), 1);
+  assert.equal(getCommittedQuota('2026-10-10', bs, today), 1);
+  assert.equal(getCommittedQuota('2026-10-11', bs, today), 1);
+  assert.equal(getCommittedQuota('2026-10-12', bs, today), 1);
 });
 
 /* ========================================================================== */
@@ -747,20 +742,20 @@ test('Terlambat: hari pakai diperpanjang sampai today, pengecekan today+1', () =
 /* ========================================================================== */
 
 test('pergantian tahun (akhir Desember)', () => {
-  // Booking sampai akhir tahun 2026. Pengajuan 2027-01-03 (earliest H+2 dari 01-01).
+  // Booking aktif akhir tahun 2026-12-25 s.d. 2026-12-31 (buffer 2027-01-01).
   const book = {
     id: 'tahun',
     status: STATUS_PEMINJAMAN.DIPINJAM,
-    mulai: '2026-12-20',
-    selesai: '2026-12-28',
+    mulai: '2026-12-25',
+    selesai: '2026-12-31',
     jumlahPinjam: 1,
   };
-  const opt = { totalBarang: 1, today: '2027-01-01' };
-  assert.equal(getEarliestStartDate('2027-01-01'), '2027-01-03');
-  assert.equal(getCommittedQuota('2026-12-29', [book], '2027-01-01'), 1); // buffer
-  assert.equal(getCommittedQuota('2026-12-30', [book], '2027-01-01'), 0);
-  assert.equal(isStartDateDisabled('2027-01-03', [book], opt), false);
-  assert.equal(isRangeAvailable('2027-01-03', '2027-01-10', [book], opt).ok, true);
+  const opt = { totalBarang: 1, today: '2026-12-20' };
+  assert.equal(getEarliestStartDate('2026-12-31'), '2027-01-02');
+  assert.equal(getCommittedQuota('2027-01-01', [book], '2026-12-20'), 1); // buffer
+  assert.equal(getCommittedQuota('2027-01-02', [book], '2026-12-20'), 0);
+  assert.equal(isStartDateDisabled('2027-01-02', [book], opt), false);
+  assert.equal(isRangeAvailable('2027-01-02', '2027-01-10', [book], opt).ok, true);
 });
 
 test('tahun kabisat: Februari 2028', () => {
@@ -878,7 +873,7 @@ test('canStartOn — jumlah > sisa barang', () => {
   assert.equal(canStartOn([b], 3, 4, '2026-10-22', '2026-10-01'), false);
 });
 
-test('canStartOn — booking terlambat memanjang sampai hari ini', () => {
+test('canStartOn — booking terlambat memblokir stok tunggal hingga kembali dan mengurangi sisa pada stok > 1', () => {
   const bookTerlambat = {
     id: 'late',
     status: STATUS_PEMINJAMAN.TERLAMBAT,
@@ -886,8 +881,10 @@ test('canStartOn — booking terlambat memanjang sampai hari ini', () => {
     selesai: '2026-10-03',
     jumlahPinjam: 1,
   };
-  assert.equal(canStartOn([bookTerlambat], 1, 1, '2026-10-07', '2026-10-05'), true);
+  assert.equal(canStartOn([bookTerlambat], 1, 1, '2026-10-07', '2026-10-05'), false);
   assert.equal(canStartOn([bookTerlambat], 1, 1, '2026-10-06', '2026-10-05'), false);
+  assert.equal(canStartOn([bookTerlambat], 2, 1, '2026-10-07', '2026-10-05'), true);
+  assert.equal(canStartOn([bookTerlambat], 2, 2, '2026-10-07', '2026-10-05'), false);
 });
 
 test('canStartOn — rentang satu hari mengecek start-1, start, start+1', () => {
@@ -913,4 +910,36 @@ test('MAX_HORIZON_DAYS: konstan 366 hari dan membatasi rentang berlebih', async 
   });
   assert.equal(r.ok, false);
   assert.match(r.reason, /horizon/);
+});
+
+test('status BE PascalCase (Disetujui, Dipinjam, Pengembalian) mengunci kuota di jadwal tersebut namun tetap izinkan jadwal berbeda', () => {
+  const bookings = [
+    {
+      status: 'Disetujui',
+      startDate: '2026-12-10',
+      endDate: '2026-12-12',
+      jumlahPinjam: 1,
+    },
+  ];
+
+  assert.equal(isBookingMenahan(bookings[0]), true);
+  assert.equal(isBookingMenahan({ status: 'Dipinjam' }), true);
+  assert.equal(isBookingMenahan({ status: 'Pengembalian' }), true);
+  assert.equal(isBookingMenahan({ status: 'Ditolak' }), false);
+
+  // Jadwal bentrok pada 1 unit yang sudah Disetujui harus ditolak
+  const bentrok = isRangeAvailable('2026-12-10', '2026-12-12', bookings, {
+    totalBarang: 1,
+    jumlah: 1,
+    today: '2026-12-01',
+  });
+  assert.equal(bentrok.ok, false);
+
+  // Jadwal berbeda (misal 15-17 Des) untuk 1 unit tersebut harus tetap tersedia
+  const jadwalLain = isRangeAvailable('2026-12-15', '2026-12-17', bookings, {
+    totalBarang: 1,
+    jumlah: 1,
+    today: '2026-12-01',
+  });
+  assert.equal(jadwalLain.ok, true);
 });

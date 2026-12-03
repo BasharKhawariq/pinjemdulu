@@ -48,10 +48,51 @@ test('tanggal sebelum H+2 ditolak', () => {
   assert.match(result.reason, /tersedia/);
 });
 
-test('klik sebelum mulai yang valid mengulang tanggal mulai', () => {
+test('klik sebelum mulai yang valid otomatis membentuk rentang [clicked, start] jika valid, atau ulang mulai jika terhalang booking', () => {
   const result = reduce({ start: '2026-10-10', end: null }, '2026-10-05');
   assert.equal(result.accepted, true);
-  assert.deepEqual(result.state, { start: '2026-10-05', end: null });
+  assert.deepEqual(result.state, { start: '2026-10-05', end: '2026-10-10' });
+
+  const blockedBetween = reduce({ start: '2026-10-10', end: null }, '2026-10-03', {
+    totalBarang: 1,
+    bookings: [
+      {
+        status: STATUS_PEMINJAMAN.DIPINJAM,
+        mulai: '2026-10-06',
+        selesai: '2026-10-07',
+        jumlahPinjam: 1,
+      },
+    ],
+  });
+  assert.equal(blockedBetween.accepted, true);
+  assert.deepEqual(blockedBetween.state, { start: '2026-10-03', end: null });
+});
+
+test('memundurkan end atau start saat rentang sudah terpilih tidak mereset pasangan tanggalnya', () => {
+  // Rentang 10-03 s.d. 10-12: memundurkan end dari 10-12 menjadi 10-10 -> otomatis jadi 10-03 s.d. 10-10
+  const shrinkEnd = reduce({ start: '2026-10-03', end: '2026-10-12' }, '2026-10-10');
+  assert.equal(shrinkEnd.accepted, true);
+  assert.deepEqual(shrinkEnd.state, { start: '2026-10-03', end: '2026-10-10' });
+
+  // Rentang 10-05 s.d. 10-12: memundurkan start dari 10-05 menjadi 10-03 -> otomatis jadi 10-03 s.d. 10-12
+  const moveStartEarlier = reduce({ start: '2026-10-05', end: '2026-10-12' }, '2026-10-03');
+  assert.equal(moveStartEarlier.accepted, true);
+  assert.deepEqual(moveStartEarlier.state, { start: '2026-10-03', end: '2026-10-12' });
+
+  // Jika dimundurkan ke start melewati booking yang memblokir, aman memulai pilihan baru di tanggal tersebut
+  const blockedStartEarlier = reduce({ start: '2026-10-08', end: '2026-10-12' }, '2026-10-03', {
+    totalBarang: 1,
+    bookings: [
+      {
+        status: STATUS_PEMINJAMAN.DIPINJAM,
+        mulai: '2026-10-05',
+        selesai: '2026-10-06',
+        jumlahPinjam: 1,
+      },
+    ],
+  });
+  assert.equal(blockedStartEarlier.accepted, true);
+  assert.deepEqual(blockedStartEarlier.state, { start: '2026-10-03', end: null });
 });
 
 test('klik di luar batas akhir ditolak', () => {
@@ -151,4 +192,29 @@ test('isRangeStillValid: valid jika null/parsial atau kuota masih cukup', () => 
     ),
     false
   );
+});
+
+test('getDayStatus pada fase end tetap membiarkan tanggal valid sebelum start tersedia (tidak disabled)', () => {
+  const dayBeforeStart = getDayStatus('2026-11-29', {
+    bookings: [],
+    totalBarang: 2,
+    jumlahPinjam: 1,
+    today: '2026-11-27',
+    phase: 'end',
+    start: '2026-11-30',
+  });
+  assert.equal(dayBeforeStart.disabled, false);
+  assert.equal(dayBeforeStart.status, 'free');
+
+  // Tanggal sebelum H+2 tetap disabled
+  const dayBeforeEarliest = getDayStatus('2026-11-28', {
+    bookings: [],
+    totalBarang: 2,
+    jumlahPinjam: 1,
+    today: '2026-11-27',
+    phase: 'end',
+    start: '2026-11-30',
+  });
+  assert.equal(dayBeforeEarliest.disabled, true);
+  assert.equal(dayBeforeEarliest.status, 'past');
 });

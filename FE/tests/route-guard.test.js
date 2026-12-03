@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveRoute } from '../js/lib/route-guard.js';
+import { resolveRoute, getDefaultRouteForUser, isPenanggungJawab } from '../js/lib/route-guard.js';
 import { ROLES } from '../js/lib/constants.js';
 
 const peminjam = { id: 'user-1', nama: 'Maitri', role: ROLES.PEMINJAM };
@@ -29,7 +29,7 @@ test('route-guard: belum login membuka #/login dirender rute login', () => {
   });
 });
 
-test('route-guard: sudah login membuka #/login atau hash kosong dialihkan ke #/inventaris', () => {
+test('route-guard: sudah login membuka #/login atau hash kosong dialihkan sesuai peran', () => {
   assert.deepEqual(resolveRoute({ hash: '#/login', user: peminjam }), {
     type: 'redirect',
     to: '#/inventaris',
@@ -42,10 +42,23 @@ test('route-guard: sudah login membuka #/login atau hash kosong dialihkan ke #/i
     type: 'redirect',
     to: '#/inventaris',
   });
+  assert.deepEqual(resolveRoute({ hash: '#/login', user: pj }), {
+    type: 'redirect',
+    to: '#/dashboard-pj',
+  });
   assert.deepEqual(resolveRoute({ hash: '#/', user: pj }), {
     type: 'redirect',
-    to: '#/inventaris',
+    to: '#/dashboard-pj',
   });
+});
+
+test('getDefaultRouteForUser & isPenanggungJawab: mendukung variasi bentuk data peran PJ', () => {
+  assert.equal(isPenanggungJawab(peminjam), false);
+  assert.equal(getDefaultRouteForUser(peminjam), '#/inventaris');
+  assert.equal(isPenanggungJawab(pj), true);
+  assert.equal(getDefaultRouteForUser(pj), '#/dashboard-pj');
+  assert.equal(getDefaultRouteForUser({ role: 'Penanggung Jawab' }), '#/dashboard-pj');
+  assert.equal(getDefaultRouteForUser({ isPj: true, role: 'peminjam' }), '#/dashboard-pj');
 });
 
 test('route-guard: peminjam dilarang mengakses rute #/kelola/* dialihkan ke #/inventaris', () => {

@@ -6,15 +6,17 @@
 import { normalizeKondisi } from './kondisi.js';
 import { ROLES } from './constants.js';
 import { formatTanggal, isoToDate } from './format.js';
-import { getBufferRange, getMaxUnitsForRange } from './date-rules.js';
+import { getBufferRange, getMaxUnitsForRange, getOverdueLockedQuota } from './date-rules.js';
 
 /**
  * Tentukan apakah pengguna boleh mengakses form pengajuan barang ini.
  * @param {object} user
  * @param {object} inventaris
+ * @param {Array<object>} [bookings=[]]
+ * @param {string|null} [today=null]
  * @returns {{ canAjukan: boolean, reason?: string }}
  */
-export function getAjukanGate(user, inventaris) {
+export function getAjukanGate(user, inventaris, bookings = [], today = null) {
   if (!inventaris) return { canAjukan: false, reason: 'Barang tidak ditemukan.' };
 
   // 1. Kondisi rusak
@@ -29,6 +31,18 @@ export function getAjukanGate(user, inventaris) {
 
   if (isPJ && userOkiId && itemOkiId && String(userOkiId) === String(itemOkiId)) {
     return { canAjukan: false, reason: 'Barang milik OKI Anda tidak dapat dipinjam.' };
+  }
+
+  // 3. Seluruh unit masih terlambat dan belum dikembalikan
+  const totalBarang = Number(inventaris.totalBarang) || 0;
+  if (totalBarang > 0 && Array.isArray(bookings) && bookings.length > 0 && today) {
+    const overdueUnits = getOverdueLockedQuota(bookings, today);
+    if (overdueUnits >= totalBarang) {
+      return {
+        canAjukan: false,
+        reason: 'Seluruh unit barang ini sedang berstatus terlambat dan belum dikembalikan.',
+      };
+    }
   }
 
   return { canAjukan: true };
@@ -66,8 +80,11 @@ export function hitungRingkasan(mulai, selesai) {
  * @param {object} params
  * @returns {number}
  */
-export function getMaxJumlah(startDate, endDate, { bookings, totalBarang, today }) {
-  if (!startDate || !endDate) return totalBarang;
+export function getMaxJumlah(startDate, endDate, { bookings = [], totalBarang, today }) {
+  const total = Number(totalBarang) || 0;
+  const overdueUnits = today ? getOverdueLockedQuota(bookings, today) : 0;
+  const maxWithoutDates = Math.max(0, total - overdueUnits);
+  if (!startDate || !endDate) return maxWithoutDates;
   return getMaxUnitsForRange(startDate, endDate, { bookings, totalBarang, today });
 }
 

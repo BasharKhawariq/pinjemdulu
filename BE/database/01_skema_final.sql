@@ -281,8 +281,15 @@ SELECT * FROM v_inventaris WHERE kondisi = 'Baik';
 -- 5.3 Jadwal peminjaman pada halaman detail barang
 CREATE VIEW v_jadwal_peminjaman WITH (security_invoker = true) AS
 SELECT p.id_inventaris, p.id_peminjaman, p.tgl_mulai, p.tgl_selesai, p.keperluan, p.jumlah_pinjam,
-       CASE WHEN p.status = 'Pengembalian' THEN 'Dipinjam' ELSE p.status::text END AS status
+       uo.singkatan AS oki_peminjam, uo.logo_path AS logo_peminjam,
+       CASE
+         WHEN p.status IN ('Dipinjam', 'Pengembalian') AND p.tgl_selesai < fn_hari_ini() THEN 'Terlambat'
+         WHEN p.status = 'Pengembalian' THEN 'Dipinjam'
+         ELSE p.status::text
+       END AS status
 FROM peminjaman p
+JOIN pengguna u    ON u.nim = p.nim
+JOIN organisasi uo ON uo.id_organisasi = u.id_organisasi
 WHERE p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian');
 
 -- 5.4 Detail peminjaman: dipakai Peminjam (filter nim_peminjam) dan PJ (filter id_organisasi_pemilik)

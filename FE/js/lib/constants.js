@@ -130,6 +130,35 @@ export const STATUS_MENAHAN_BARANG = [
   STATUS_PEMINJAMAN.TERLAMBAT,
 ];
 
+const STATUS_PEMINJAMAN_ALIAS = Object.freeze({
+  diajukan: STATUS_PEMINJAMAN.DIAJUKAN,
+  menunggu_persetujuan: STATUS_PEMINJAMAN.DIAJUKAN,
+  'menunggu persetujuan': STATUS_PEMINJAMAN.DIAJUKAN,
+  disetujui: STATUS_PEMINJAMAN.DISETUJUI,
+  ditolak: STATUS_PEMINJAMAN.DITOLAK,
+  dipinjam: STATUS_PEMINJAMAN.DIPINJAM,
+  sedang_dipinjam: STATUS_PEMINJAMAN.DIPINJAM,
+  'sedang dipinjam': STATUS_PEMINJAMAN.DIPINJAM,
+  pengembalian: STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN,
+  menunggu: STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN,
+  menunggu_pengembalian: STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN,
+  'menunggu pengembalian': STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN,
+  selesai: STATUS_PEMINJAMAN.DIKEMBALIKAN,
+  dikembalikan: STATUS_PEMINJAMAN.DIKEMBALIKAN,
+  terlambat: STATUS_PEMINJAMAN.TERLAMBAT,
+});
+
+/**
+ * Normalisasi string status peminjaman dari API/DB maupun mock ke nilai enum STATUS_PEMINJAMAN.
+ * @param {string|null|undefined} status
+ * @returns {string}
+ */
+export function normalizeStatusPeminjaman(status) {
+  if (typeof status !== 'string') return '';
+  const key = status.trim().toLowerCase();
+  return STATUS_PEMINJAMAN_ALIAS[key] || key;
+}
+
 /* -------------------------------------------------------------------------- */
 /*                               Lain-lain                                    */
 /* -------------------------------------------------------------------------- */

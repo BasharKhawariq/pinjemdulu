@@ -22,9 +22,57 @@ import {
 } from '../lib/ajukan-page.js';
 import { INITIAL_AJUKAN_STATE, reduceAjukanAction } from '../lib/ajukan-state.js';
 import { RangeCalendar, renderRangeCalendarTrigger } from '../ui/range-calendar.js';
-import { getEarliestStartDate } from '../lib/date-rules.js';
+import { getEarliestStartDate, getOverdueLockedQuota } from '../lib/date-rules.js';
 import { formatTanggal } from '../lib/format.js';
 import { navigate } from '../router.js';
+
+function renderConfirmDialog(formState = INITIAL_AJUKAN_STATE) {
+  return renderModal({
+    asDialog: true,
+    id: 'dialog-konfirmasi-kirim',
+    titleId: 'dialog-konfirmasi-kirim-title',
+    variant: 'send',
+    title: 'Kirim Pengajuan?',
+    description: 'Periksa kembali data pengajuan yang akan anda kirim',
+    maxWidth: 'max-w-sm',
+    actions: [
+      {
+        label: 'Kembali',
+        action: 'tutup-dialog-konfirmasi',
+        variant: 'outline',
+        className: 'flex-1 rounded-xl button-hover-soft-neutral',
+        disabled: formState.isSubmitting,
+      },
+      {
+        label: formState.isSubmitting ? 'Mengirim...' : 'Kirim',
+        action: 'konfirmasi-kirim',
+        variant: 'default',
+        className: 'flex-1 rounded-xl button-hover-soft-primary',
+        disabled: formState.isSubmitting,
+      },
+    ],
+  });
+}
+
+function renderErrorDialog(formState = INITIAL_AJUKAN_STATE) {
+  return renderModal({
+    asDialog: true,
+    id: 'dialog-galat-kirim',
+    titleId: 'dialog-galat-kirim-title',
+    variant: 'reject',
+    title: formState.errorModalTitle || 'Pengajuan Belum Dapat Diproses',
+    description: formState.generalError || 'Terjadi kendala saat mengirim pengajuan peminjaman.',
+    maxWidth: 'max-w-sm',
+    actions: [
+      {
+        label: 'Mengerti',
+        action: 'tutup-dialog-galat',
+        variant: 'default',
+        className: 'w-full rounded-xl button-hover-soft-neutral',
+      },
+    ],
+  });
+}
 
 /**
  * Render halaman pengajuan peminjaman (murni string SafeHtml).
@@ -148,6 +196,8 @@ export function render({
   }
 
   // 4. Data Kalkulasi Formulir
+  const overdueUnits = getOverdueLockedQuota(bookings, today);
+  const maxAfterOverdue = Math.max(0, (Number(item.totalBarang) || 0) - overdueUnits);
   const maxUnit = getMaxJumlah(formState.startDate, formState.endDate, {
     bookings,
     totalBarang: item.totalBarang,
@@ -273,7 +323,7 @@ export function render({
               )}"
             />
             <p id="teks-bantu-jumlah" class="mt-1.5 text-xs text-muted-foreground">
-              Total ketersediaan fisik: <strong class="text-foreground">${item.totalBarang} unit</strong> (tersedia hingga ${maxUnit} unit untuk rentang tanggal terpilih).
+              Total ketersediaan fisik: <strong class="text-foreground">${item.totalBarang} unit</strong> (tersedia hingga ${maxUnit} unit${formState.startDate && formState.endDate ? ' untuk rentang tanggal terpilih' : overdueUnits > 0 ? `; ${overdueUnits} unit terlambat dikembalikan` : ''}).
             </p>
             ${errors.jumlah
               ? html`<p id="error-jumlah" class="mt-1 text-xs font-medium text-destructive">${errors.jumlah}</p>`
@@ -347,6 +397,7 @@ export function render({
             <button
               type="button"
               data-action="batal"
+              ${formState.isSubmitting ? raw('disabled') : ''}
               class="${buttonClass({ variant: 'outline' })} button-hover-soft-red rounded-xl px-6 py-2.5 font-medium border-border transition active:scale-95"
             >
               Batal
@@ -374,29 +425,7 @@ export function render({
       <div id="calendar-container"></div>
 
       <!-- Dialog Konfirmasi Kirim Pengajuan -->
-      ${renderModal({
-        asDialog: true,
-        id: 'dialog-konfirmasi-kirim',
-        titleId: 'dialog-konfirmasi-kirim-title',
-        variant: 'send',
-        title: 'Kirim Pengajuan?',
-        description: 'Periksa kembali data pengajuan yang akan anda kirim',
-        maxWidth: 'max-w-sm',
-        actions: [
-          {
-            label: 'Kembali',
-            action: 'tutup-dialog-konfirmasi',
-            variant: 'outline',
-            className: 'flex-1 rounded-xl button-hover-soft-neutral',
-          },
-          {
-            label: 'Kirim',
-            action: 'konfirmasi-kirim',
-            variant: 'default',
-            className: 'flex-1 rounded-xl button-hover-soft-primary',
-          },
-        ],
-      })}
+      ${renderConfirmDialog(formState)}
 
       <!-- Dialog Konfirmasi Batal -->
       ${renderModal({
@@ -423,6 +452,9 @@ export function render({
         ],
       })}
 
+      <!-- Dialog Galat / Stok Tidak Tersedia -->
+      ${renderErrorDialog(formState)}
+
       <!-- Dialog Umpan Balik Sukses -->
       ${renderModal({
         asDialog: true,
@@ -445,6 +477,19 @@ export function render({
   `;
 }
 
+let activeCleanup = null;
+
+/**
+ * Bersihkan event listener halaman ajukan peminjaman.
+ */
+export function unmount() {
+  if (typeof activeCleanup === 'function') {
+    const cleanup = activeCleanup;
+    activeCleanup = null;
+    cleanup();
+  }
+}
+
 /**
  * Pasang interaksi halaman ajukan peminjaman.
  *
@@ -453,6 +498,10 @@ export function render({
  */
 export async function mount(root, ctx = {}) {
   if (!root) return;
+
+  // Pastikan listener dari mount sebelumnya dibersihkan terlebih dahulu
+  // agar tidak terjadi penumpukan handler (double-hit API).
+  unmount();
 
   const id = ctx.params?.id;
   const catalogQuery = ctx.search || '';
@@ -466,6 +515,8 @@ export async function mount(root, ctx = {}) {
   let bookings = [];
   let gate = null;
   let calendar = null;
+  let isUnmounted = false;
+  let submitInFlight = false;
   const today = getSystemToday();
 
   // 1. Tampilkan keadaan memuat (Skeleton)
@@ -477,11 +528,13 @@ export async function mount(root, ctx = {}) {
         getInventarisById(id),
         getPeminjamanAktif(id),
       ]);
+      if (isUnmounted) return;
       item = fetchedItem;
       bookings = fetchedBookings || [];
-      gate = getAjukanGate(user, item);
+      gate = getAjukanGate(user, item, bookings, today);
       renderPage();
     } catch (err) {
+      if (isUnmounted) return;
       root.innerHTML = render({
         error: err?.message || 'Gagal mengambil data inventaris.',
         catalogQuery,
@@ -490,6 +543,10 @@ export async function mount(root, ctx = {}) {
   }
 
   function renderPage() {
+    if (isUnmounted) return;
+    calendar?.unmount?.();
+    calendar = null;
+
     root.innerHTML = render({
       item,
       user,
@@ -516,6 +573,7 @@ export async function mount(root, ctx = {}) {
             jumlah: state.jumlah,
           },
           onTerapkan: (calState) => {
+            syncFormInputsFromDom();
             state = reduceAjukanAction(state, {
               type: 'terapkan-tanggal',
               payload: {
@@ -532,18 +590,72 @@ export async function mount(root, ctx = {}) {
 
     // Tangani dialog native jika perlu dibuka
     const dialogConfirm = root.querySelector('#dialog-konfirmasi-kirim');
-    if (dialogConfirm && state.showConfirmModal) {
+    if (dialogConfirm && state.showConfirmModal && !dialogConfirm.open) {
       dialogConfirm.showModal?.();
     }
 
     const dialogBatal = root.querySelector('#dialog-batal');
-    if (dialogBatal && state.showCancelModal) {
+    if (dialogBatal && state.showCancelModal && !dialogBatal.open) {
       dialogBatal.showModal?.();
     }
 
+    const dialogError = root.querySelector('#dialog-galat-kirim');
+    if (dialogError && state.showErrorModal && !dialogError.open) {
+      dialogError.showModal?.();
+      dialogError.querySelector('[data-action="tutup-dialog-galat"]')?.focus?.();
+    }
+
     const dialogSukses = root.querySelector('#dialog-sukses');
-    if (dialogSukses && state.isSuccess) {
+    if (dialogSukses && state.isSuccess && !dialogSukses.open) {
       dialogSukses.showModal?.();
+    }
+  }
+
+  function syncSubmitButtonsUi(submitting) {
+    const submitBtn = root.querySelector('[data-action="kirim"]');
+    const cancelBtn = root.querySelector('[data-action="batal"]');
+    if (submitBtn) submitBtn.disabled = submitting;
+    if (cancelBtn) cancelBtn.disabled = submitting;
+  }
+
+  function syncConfirmDialogUi(submitting) {
+    const dialogConfirm = root.querySelector('#dialog-konfirmasi-kirim');
+    if (!dialogConfirm) return;
+    const closeBtn = dialogConfirm.querySelector('[data-action="tutup-dialog-konfirmasi"]');
+    const confirmBtn = dialogConfirm.querySelector('[data-action="konfirmasi-kirim"]');
+    if (closeBtn) closeBtn.disabled = submitting;
+    if (confirmBtn) {
+      confirmBtn.disabled = submitting;
+      confirmBtn.textContent = submitting ? 'Mengirim...' : 'Kirim';
+    }
+  }
+
+  // Sinkronkan nilai input DOM terkini ke state sebelum validasi/re-render/konfirmasi
+  // agar nilai formulir tidak pernah ter-reset (pola kelola-inventaris-form).
+  function syncFormInputsFromDom() {
+    const jumlahInput = root.querySelector('#input-jumlah');
+    if (jumlahInput) {
+      const parsed = parseInt(jumlahInput.value, 10);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        state = { ...state, jumlah: parsed };
+      }
+    }
+
+    const keperluanInput = root.querySelector('#input-keperluan');
+    if (keperluanInput && typeof keperluanInput.value === 'string') {
+      state = { ...state, keperluan: keperluanInput.value };
+    }
+  }
+
+  function focusFirstInvalidField(errorsObj = {}) {
+    if (errorsObj.jumlah) {
+      root.querySelector('#input-jumlah')?.focus();
+    } else if (errorsObj.tanggal) {
+      root.querySelector('#tanggal-peminjaman-trigger')?.focus();
+    } else if (errorsObj.keperluan) {
+      root.querySelector('#input-keperluan')?.focus();
+    } else {
+      root.querySelector('[data-action="kirim"]')?.focus();
     }
   }
 
@@ -579,19 +691,24 @@ export async function mount(root, ctx = {}) {
     if (!btn) return;
 
     const action = btn.getAttribute('data-action');
+    const isBusy = submitInFlight || state.isSubmitting;
 
     if (action === 'coba-lagi') {
+      if (isBusy) return;
       await loadData();
       return;
     }
 
     if (action === 'open-calendar') {
+      if (isBusy) return;
       const triggerEl = root.querySelector('#tanggal-peminjaman-trigger');
       calendar?.open(triggerEl);
       return;
     }
 
     if (action === 'hapus-tanggal') {
+      if (isBusy) return;
+      syncFormInputsFromDom();
       state = reduceAjukanAction(state, { type: 'hapus-tanggal' });
       calendar?.dispatch({ type: 'reset-pilihan' });
       renderPage();
@@ -599,9 +716,11 @@ export async function mount(root, ctx = {}) {
     }
 
     if (action === 'batal') {
+      if (isBusy) return;
+      syncFormInputsFromDom();
       state = reduceAjukanAction(state, { type: 'buka-dialog-batal' });
       const dialogBatal = root.querySelector('#dialog-batal');
-      dialogBatal?.showModal?.();
+      if (dialogBatal && !dialogBatal.open) dialogBatal.showModal?.();
       return;
     }
 
@@ -621,6 +740,7 @@ export async function mount(root, ctx = {}) {
     }
 
     if (action === 'tutup-dialog-konfirmasi') {
+      if (isBusy) return;
       state = reduceAjukanAction(state, { type: 'tutup-dialog-konfirmasi' });
       const dialogConfirm = root.querySelector('#dialog-konfirmasi-kirim');
       dialogConfirm?.close?.();
@@ -628,9 +748,16 @@ export async function mount(root, ctx = {}) {
       return;
     }
 
+    if (action === 'tutup-dialog-galat') {
+      state = reduceAjukanAction(state, { type: 'tutup-dialog-galat' });
+      const dialogError = root.querySelector('#dialog-galat-kirim');
+      dialogError?.close?.();
+      focusFirstInvalidField(state.errors);
+      return;
+    }
+
     if (action === 'konfirmasi-kirim') {
-      const dialogConfirm = root.querySelector('#dialog-konfirmasi-kirim');
-      dialogConfirm?.close?.();
+      if (isBusy) return;
       await executeSubmit();
       return;
     }
@@ -643,6 +770,7 @@ export async function mount(root, ctx = {}) {
     }
 
     if (action === 'kirim') {
+      if (isBusy) return;
       handleFormSubmitAttempt();
       return;
     }
@@ -651,16 +779,34 @@ export async function mount(root, ctx = {}) {
   // Validasi lokal sebelum membuka konfirmasi
   function handleFormSubmitAttempt() {
     if (state.isSubmitting) return;
+    syncFormInputsFromDom();
 
     const validationErrors = {};
+    const overdueUnits = getOverdueLockedQuota(bookings, today);
+    const maxAllowedWithoutDate = item ? Math.max(0, (Number(item.totalBarang) || 0) - overdueUnits) : 0;
     if (!state.jumlah || state.jumlah <= 0) {
       validationErrors.jumlah = 'Jumlah unit harus berupa bilangan bulat positif.';
     } else if (item && state.jumlah > item.totalBarang) {
       validationErrors.jumlah = `Jumlah pinjam melebihi total barang (${item.totalBarang}).`;
+    } else if (item && overdueUnits > 0 && state.jumlah > maxAllowedWithoutDate) {
+      validationErrors.jumlah = `${overdueUnits} unit sedang terlambat dikembalikan, maksimal ${maxAllowedWithoutDate} unit tersedia.`;
     }
 
     if (!state.startDate || !state.endDate) {
       validationErrors.tanggal = 'Tanggal peminjaman wajib dipilih.';
+    }
+
+    if (!validationErrors.jumlah && !validationErrors.tanggal && item) {
+      const maxUnitTersedia = getMaxJumlah(state.startDate, state.endDate, {
+        bookings,
+        totalBarang: item.totalBarang,
+        today,
+      });
+      if (state.jumlah > maxUnitTersedia) {
+        validationErrors.tanggal = maxUnitTersedia <= 0
+          ? 'Stok unit tidak tersedia pada rentang tanggal yang dipilih.'
+          : `Stok unit hanya tersedia ${maxUnitTersedia} unit pada rentang tanggal tersebut.`;
+      }
     }
 
     if (!state.keperluan || !state.keperluan.trim()) {
@@ -670,32 +816,34 @@ export async function mount(root, ctx = {}) {
     if (Object.keys(validationErrors).length > 0) {
       state = reduceAjukanAction(state, {
         type: 'kirim-gagal',
-        payload: { errors: validationErrors },
+        payload: { errors: validationErrors, showErrorModal: false },
       });
       renderPage();
-
-      if (validationErrors.jumlah) {
-        root.querySelector('#input-jumlah')?.focus();
-      } else if (validationErrors.tanggal) {
-        root.querySelector('#tanggal-peminjaman-trigger')?.focus();
-      } else if (validationErrors.keperluan) {
-        root.querySelector('#input-keperluan')?.focus();
-      }
+      focusFirstInvalidField(validationErrors);
       return;
     }
 
-    // Jika valid, buka dialog konfirmasi
+    // Jika valid, buka dialog konfirmasi tanpa me-reset DOM form
     state = reduceAjukanAction(state, { type: 'buka-dialog-konfirmasi' });
     const dialogConfirm = root.querySelector('#dialog-konfirmasi-kirim');
-    dialogConfirm?.showModal?.();
+    if (dialogConfirm && !dialogConfirm.open) dialogConfirm.showModal?.();
   }
 
   // Kirim data pengajuan ke API
   async function executeSubmit() {
-    if (state.isSubmitting) return;
+    if (submitInFlight || state.isSubmitting) return;
+    submitInFlight = true;
+    syncFormInputsFromDom();
 
     state = reduceAjukanAction(state, { type: 'kirim' });
-    renderPage();
+
+    // Perbarui tombol di tempat agar dialog konfirmasi tidak di-destroy / di-retrigger.
+    syncSubmitButtonsUi(true);
+    syncConfirmDialogUi(true);
+    const dialogConfirm = root.querySelector('#dialog-konfirmasi-kirim');
+    if (dialogConfirm && !dialogConfirm.open) {
+      dialogConfirm.showModal?.();
+    }
 
     try {
       const res = await createPeminjaman({
@@ -705,41 +853,58 @@ export async function mount(root, ctx = {}) {
         jumlahPinjam: state.jumlah,
         keperluan: state.keperluan,
       });
+      if (isUnmounted) return;
 
       state = reduceAjukanAction(state, {
         type: 'kirim-sukses',
         payload: { idPeminjaman: res.idPeminjaman },
       });
-      renderPage();
+
+      // Buka dialog sukses langsung tanpa re-render penuh halaman agar tidak terjadi
+      // animasi ulang halaman maupun clone transisi konfirmasi yang menumpuk.
+      const activeConfirm = root.querySelector('#dialog-konfirmasi-kirim');
+      const dialogSukses = root.querySelector('#dialog-sukses');
+      if (dialogSukses && !dialogSukses.open) {
+        dialogSukses.showModal?.();
+      }
+      if (activeConfirm?.open) {
+        activeConfirm.close?.();
+      }
+      syncConfirmDialogUi(false);
+      syncSubmitButtonsUi(false);
     } catch (err) {
+      if (isUnmounted) return;
+
       const mapped = mapServiceErrorsToForm(err.errors || err.response?.data?.errors || {});
       const generalError = err.message || 'Gagal mengirim pengajuan peminjaman.';
+      const isQuotaError =
+        err.status === 409 ||
+        err.code === 'KUOTA_HABIS' ||
+        err.code === 'ATURAN_BISNIS' ||
+        /kuota|stok|tidak mencukupi|tidak tersedia/i.test(generalError);
 
-      if (err.status === 409) {
+      if (isQuotaError) {
         try {
           const freshBookings = await getPeminjamanAktif(item.idInventaris);
-          bookings = freshBookings || [];
+          if (!isUnmounted) bookings = freshBookings || [];
         } catch {
           // ignore
         }
       }
+      if (isUnmounted) return;
 
       state = reduceAjukanAction(state, {
         type: 'kirim-gagal',
         payload: {
           errors: mapped,
           generalError,
+          showErrorModal: true,
+          errorModalTitle: isQuotaError ? 'Stok Unit Tidak Tersedia' : 'Pengajuan Belum Dapat Diproses',
         },
       });
       renderPage();
-
-      if (mapped.jumlah) {
-        root.querySelector('#input-jumlah')?.focus();
-      } else if (mapped.tanggal) {
-        root.querySelector('#tanggal-peminjaman-trigger')?.focus();
-      } else if (mapped.keperluan) {
-        root.querySelector('#input-keperluan')?.focus();
-      }
+    } finally {
+      submitInFlight = false;
     }
   }
 
@@ -749,9 +914,19 @@ export async function mount(root, ctx = {}) {
       const dialogConfirm = root.querySelector('#dialog-konfirmasi-kirim');
       if (dialogConfirm?.open) {
         e.preventDefault();
+        if (submitInFlight || state.isSubmitting) return;
         state = reduceAjukanAction(state, { type: 'tutup-dialog-konfirmasi' });
         dialogConfirm.close();
         root.querySelector('[data-action="kirim"]')?.focus();
+        return;
+      }
+
+      const dialogError = root.querySelector('#dialog-galat-kirim');
+      if (dialogError?.open) {
+        e.preventDefault();
+        state = reduceAjukanAction(state, { type: 'tutup-dialog-galat' });
+        dialogError.close();
+        focusFirstInvalidField(state.errors);
         return;
       }
 
@@ -767,15 +942,29 @@ export async function mount(root, ctx = {}) {
 
   root.addEventListener('click', handleClick);
   root.addEventListener('input', handleInput);
+  root.addEventListener('change', handleInput);
   window.addEventListener('keydown', handleKeyDown);
+
+  const cleanup = () => {
+    isUnmounted = true;
+    submitInFlight = false;
+    root.removeEventListener('click', handleClick);
+    root.removeEventListener('input', handleInput);
+    root.removeEventListener('change', handleInput);
+    window.removeEventListener('keydown', handleKeyDown);
+    calendar?.unmount?.();
+    calendar = null;
+  };
+  activeCleanup = cleanup;
 
   // Jalankan pemuatan data
   await loadData();
 
-  return function unmount() {
-    root.removeEventListener('click', handleClick);
-    root.removeEventListener('input', handleInput);
-    window.removeEventListener('keydown', handleKeyDown);
-    calendar?.unmount();
+  return function cleanupMount() {
+    if (activeCleanup === cleanup) {
+      unmount();
+    } else {
+      cleanup();
+    }
   };
 }

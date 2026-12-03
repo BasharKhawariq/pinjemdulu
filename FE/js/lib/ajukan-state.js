@@ -15,6 +15,8 @@ export const INITIAL_AJUKAN_STATE = Object.freeze({
   isDirty: false, // Untuk konfirmasi pembatalan
   showCancelModal: false,
   showConfirmModal: false,
+  showErrorModal: false,
+  errorModalTitle: null,
 });
 
 /**
@@ -65,6 +67,8 @@ export function reduceAjukanAction(state, action) {
       return {
         ...state,
         isSubmitting: true,
+        showErrorModal: false,
+        errorModalTitle: null,
         generalError: null,
         errors: {},
       };
@@ -73,6 +77,9 @@ export function reduceAjukanAction(state, action) {
       return {
         ...state,
         isSubmitting: false,
+        showConfirmModal: false,
+        showErrorModal: false,
+        errorModalTitle: null,
         isSuccess: true,
         isDirty: false,
         idPeminjaman: payload.idPeminjaman,
@@ -82,9 +89,18 @@ export function reduceAjukanAction(state, action) {
       return {
         ...state,
         isSubmitting: false,
+        showConfirmModal: false,
+        showErrorModal: Boolean(payload?.showErrorModal),
+        errorModalTitle: payload?.errorModalTitle || null,
         isSuccess: false,
-        errors: payload.errors || {},
-        generalError: payload.generalError || null,
+        errors: payload?.errors || {},
+        generalError: payload?.generalError || null,
+      };
+
+    case 'tutup-dialog-galat':
+      return {
+        ...state,
+        showErrorModal: false,
       };
 
     case 'tutup-dialog-umpan-balik':
@@ -109,6 +125,7 @@ export function reduceAjukanAction(state, action) {
       return {
         ...state,
         showConfirmModal: true,
+        showErrorModal: false,
       };
 
     case 'tutup-dialog-konfirmasi':

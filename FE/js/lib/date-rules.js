@@ -47,7 +47,7 @@
  * objek Date. Tidak ada dependensi eksternal selain konstanta lokal.
  */
 
-import { STATUS_PEMINJAMAN, STATUS_MENAHAN_BARANG } from './constants.js';
+import { STATUS_PEMINJAMAN, STATUS_MENAHAN_BARANG, normalizeStatusPeminjaman } from './constants.js';
 
 /**
  * Batas horizon maksimum pemindaian kalender ke depan (dalam hari).
@@ -151,18 +151,67 @@ function qtyOf(b) {
  * @returns {boolean}
  */
 export function isBookingMenahan(booking) {
-  const s = booking?.status;
+  const s = normalizeStatusPeminjaman(booking?.status);
   if (!s) return false;
   return STATUS_MENAHAN_BARANG.includes(s);
+}
+
+const OPEN_ENDED_OVERDUE_DATE = new Date(9999, 11, 31);
+
+/**
+ * Apakah booking ini berstatus terlambat (eksplisit TERLAMBAT, atau masih Dipinjam/
+ * Menunggu Pengembalian melewati tanggal selesai terhadap `today`).
+ *
+ * @param {object} booking
+ * @param {string|Date|null} [today=null]
+ * @returns {boolean}
+ */
+export function isBookingOverdue(booking, today = null) {
+  const s = normalizeStatusPeminjaman(booking?.status);
+  if (s === STATUS_PEMINJAMAN.TERLAMBAT) return true;
+  if (
+    s === STATUS_PEMINJAMAN.DIPINJAM ||
+    s === STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN
+  ) {
+    const selesai = parseDate(booking?.endDate || booking?.selesai);
+    const t = today ? parseDate(today) : null;
+    return Boolean(
+      selesai &&
+      !Number.isNaN(selesai.getTime()) &&
+      t &&
+      !Number.isNaN(t.getTime()) &&
+      cmpDates(selesai, t) < 0
+    );
+  }
+  return false;
+}
+
+/**
+ * Total unit yang sedang tertahan oleh peminjaman terlambat (belum dikembalikan).
+ *
+ * @param {Array<object>} [bookings=[]]
+ * @param {string|Date|null} [today=null]
+ * @returns {number}
+ */
+export function getOverdueLockedQuota(bookings = [], today = null) {
+  if (!Array.isArray(bookings)) return 0;
+  let total = 0;
+  for (const b of bookings) {
+    if (!isBookingMenahan(b)) continue;
+    if (isBookingOverdue(b, today)) {
+      total += qtyOf(b);
+    }
+  }
+  return total;
 }
 
 /**
  * Diberikan satu booking (dan hari referensi `today`), kembalikan rentang
  * efektif yang dipakai untuk perhitungan kuota.
  *
- * Perubahan status `Terlambat`:
- *   - Hari pakai = [mulai, max(selesai, today)]
- *   - Pengecekan = max(selesai + 1, today + 1)
+ * Barang terlambat (status `Terlambat` atau `Dipinjam`/`Pengembalian` dengan
+ * `selesai < today`) tetap menahan kuota sampai benar-benar dikembalikan,
+ * sehingga `pakaiTo` dan `bufTo` memblokir semua tanggal mendatang hingga kembali.
  *
  * @param {object} b        Booking (punya mulai, selesai, status).
  * @param {Date}   today    Tanggal referensi (sudah dinormalisasi).
@@ -171,10 +220,10 @@ export function isBookingMenahan(booking) {
 function getEffectiveRanges(b, today) {
   const mulai = parseDate(b.startDate || b.mulai);
   let selesai = parseDate(b.endDate || b.selesai);
-  const terlambat = b.status === STATUS_PEMINJAMAN.TERLAMBAT;
+  const terlambat = isBookingOverdue(b, today);
 
-  if (terlambat && cmpDates(selesai, today) < 0) {
-    selesai = new Date(today.getTime());
+  if (terlambat) {
+    selesai = OPEN_ENDED_OVERDUE_DATE;
   }
 
   let bufFrom;
@@ -185,13 +234,12 @@ function getEffectiveRanges(b, today) {
   }
 
   let bufTo;
-  if (b.bufferEndDate) {
+  if (terlambat) {
+    bufTo = OPEN_ENDED_OVERDUE_DATE;
+  } else if (b.bufferEndDate) {
     bufTo = parseDate(b.bufferEndDate);
   } else {
     bufTo = addDays(selesai, 1);
-  }
-  if (terlambat && cmpDates(bufTo, addDays(today, 1)) < 0) {
-    bufTo = addDays(today, 1);
   }
 
   return { pakaiFrom: mulai, pakaiTo: selesai, bufFrom, bufTo };
@@ -423,15 +471,9 @@ export function getDayStatus(dayISO, ctx = {}) {
   if (dayISO < getEarliestStartDate(today)) {
     return { status: 'past', reason: 'Kurang dari H+2', sisa, disabled: true };
   }
-  if (ctx.phase === 'end' && ctx.start) {
-    if (dayISO < ctx.start) {
-      return {
-        status: 'out_of_range',
-        reason: 'Tanggal kembali tidak boleh sebelum tanggal mulai',
-        sisa,
-        disabled: true,
-      };
-    }
+
+  const isForwardEndSelection = Boolean(ctx.phase === 'end' && ctx.start && dayISO >= ctx.start);
+  if (isForwardEndSelection) {
     const max =
       ctx.maxEndDate !== undefined
         ? ctx.maxEndDate
@@ -455,10 +497,9 @@ export function getDayStatus(dayISO, ctx = {}) {
     if (dayISO === formatDate(addDays(ranges.pakaiTo, 1))) bufferCheck.push(booking);
   }
   const options = { totalBarang: total, jumlah, today };
-  const unavailable =
-    ctx.phase === 'end' && ctx.start
-      ? isEndDateDisabled(dayISO, ctx.start, bookings, options)
-      : isStartDateDisabled(dayISO, bookings, options);
+  const unavailable = isForwardEndSelection
+    ? isEndDateDisabled(dayISO, ctx.start, bookings, options)
+    : isStartDateDisabled(dayISO, bookings, options);
 
   if (unavailable) {
     if (sisa > 0 && sisa < jumlah) {
@@ -475,12 +516,16 @@ export function getDayStatus(dayISO, ctx = {}) {
       return isInRange(day, ranges.pakaiFrom, ranges.pakaiTo);
     });
     if (bookingPakai) {
-      const isDiajukan =
-        bookingPakai.status === STATUS_PEMINJAMAN.DIAJUKAN ||
-        bookingPakai.status === 'menunggu_persetujuan';
+      const normalizedStatus = normalizeStatusPeminjaman(bookingPakai.status);
+      const isDiajukan = normalizedStatus === STATUS_PEMINJAMAN.DIAJUKAN;
+      const isOverdue = isBookingOverdue(bookingPakai, parseDate(today));
+      const origEnd = parseDate(bookingPakai.endDate || bookingPakai.selesai);
+      const ranges = getEffectiveRanges(bookingPakai, parseDate(today));
       const reason = isDiajukan
         ? 'Sedang diajukan peminjam lain (menunggu persetujuan)'
-        : `Dipinjam ${formatDate(getEffectiveRanges(bookingPakai, parseDate(today)).pakaiFrom)} - ${formatDate(getEffectiveRanges(bookingPakai, parseDate(today)).pakaiTo)}`;
+        : isOverdue
+          ? `Terlambat dikembalikan (jatuh tempo ${formatDate(origEnd)})`
+          : `Dipinjam ${formatDate(ranges.pakaiFrom)} - ${formatDate(ranges.pakaiTo)}`;
       return { status: 'full', reason, sisa, disabled: true };
     }
     if (bufferPrep.length) {

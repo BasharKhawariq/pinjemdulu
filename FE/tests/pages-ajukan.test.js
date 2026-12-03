@@ -441,3 +441,394 @@ test('pages-ajukan integrasi: pilih tanggal di model kalender -> validasi -> kir
     assert.equal(dayObj.disabled, true, `hari ${tgl} kini harus terkunci`);
   }
 });
+
+test('pages-ajukan: tombol dialog konfirmasi & form dinonaktifkan dengan status Mengirim... saat isSubmitting', () => {
+  const item = { idInventaris: 'inv-1', namaBarang: 'Proyektor', kondisi: 'baik', totalBarang: 2 };
+  const html = AjukanPage.render({
+    item,
+    user: mockUsers[0],
+    gate: { canAjukan: true },
+    formState: {
+      ...INITIAL_AJUKAN_STATE,
+      isSubmitting: true,
+      showConfirmModal: true,
+    },
+  }).toString();
+
+  const confirmDialogStart = html.indexOf('id="dialog-konfirmasi-kirim"');
+  const confirmDialogEnd = html.indexOf('</dialog>', confirmDialogStart);
+  const confirmDialogHtml = html.slice(confirmDialogStart, confirmDialogEnd);
+
+  assert.ok(confirmDialogHtml.includes('Mengirim...'), 'Tombol konfirmasi harus menampilkan Mengirim...');
+  assert.match(confirmDialogHtml, /data-action="konfirmasi-kirim"[^>]*disabled/);
+  assert.match(confirmDialogHtml, /data-action="tutup-dialog-konfirmasi"[^>]*disabled/);
+  assert.match(html, /data-action="batal"[^>]*disabled/);
+  assert.match(html, /data-action="kirim"[^>]*disabled/);
+});
+
+test('pages-ajukan: modal galat Stok Unit Tidak Tersedia dirender terpisah ketika kirim gagal', () => {
+  const item = { idInventaris: 'inv-1', namaBarang: 'Proyektor', kondisi: 'baik', totalBarang: 1 };
+  const html = AjukanPage.render({
+    item,
+    user: mockUsers[0],
+    gate: { canAjukan: true },
+    formState: {
+      ...INITIAL_AJUKAN_STATE,
+      jumlah: 1,
+      startDate: '2026-12-10',
+      endDate: '2026-12-12',
+      keperluan: 'Seminar HMTI',
+      showConfirmModal: false,
+      showErrorModal: true,
+      errorModalTitle: 'Stok Unit Tidak Tersedia',
+      generalError: 'Kuota unit tidak mencukupi pada tanggal yang dipilih',
+    },
+  }).toString();
+
+  const errorDialogStart = html.indexOf('id="dialog-galat-kirim"');
+  assert.ok(errorDialogStart !== -1, 'Harus merender dialog-galat-kirim');
+  const errorDialogEnd = html.indexOf('</dialog>', errorDialogStart);
+  const errorDialogHtml = html.slice(errorDialogStart, errorDialogEnd);
+
+  assert.ok(errorDialogHtml.includes('Stok Unit Tidak Tersedia'));
+  assert.ok(errorDialogHtml.includes('Kuota unit tidak mencukupi pada tanggal yang dipilih'));
+  assert.ok(errorDialogHtml.includes('data-action="tutup-dialog-galat"'));
+  // Nilai form tetap terjaga saat modal galat tampil
+  assert.ok(html.includes('Seminar HMTI'));
+});
+
+test('pages-ajukan: export unmount tersedia dan membersihkan listener saat mount dipanggil ulang', async () => {
+  assert.equal(typeof AjukanPage.unmount, 'function');
+
+  const listeners = new Map();
+  const fakeWindowListeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!fakeWindowListeners.has(type)) fakeWindowListeners.set(type, new Set());
+      fakeWindowListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      fakeWindowListeners.get(type)?.delete(fn);
+    },
+  };
+
+  const root = {
+    innerHTML: '',
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    querySelector() {
+      return null;
+    },
+  };
+
+  try {
+    await AjukanPage.mount(root, { params: { id: 'inv-1' }, user: mockUsers[0] });
+    assert.equal(listeners.get('click')?.size, 1);
+
+    await AjukanPage.mount(root, { params: { id: 'inv-1' }, user: mockUsers[0] });
+    assert.equal(listeners.get('click')?.size, 1, 'Mount ulang tidak boleh menumpuk listener click');
+    assert.equal(listeners.get('input')?.size, 1, 'Mount ulang tidak boleh menumpuk listener input');
+    assert.equal(fakeWindowListeners.get('keydown')?.size, 1, 'Mount ulang tidak boleh menumpuk listener keydown');
+
+    AjukanPage.unmount();
+    assert.equal(listeners.get('click')?.size, 0, 'unmount() wajib melepas listener click');
+    assert.equal(listeners.get('input')?.size, 0, 'unmount() wajib melepas listener input');
+    assert.equal(fakeWindowListeners.get('keydown')?.size, 0, 'unmount() wajib melepas listener keydown');
+  } finally {
+    AjukanPage.unmount();
+    globalThis.window = prevWindow;
+  }
+});
+
+test('pages-ajukan: modal konfirmasi & sukses tidak re-render/re-trigger saat konfirmasi kirim hingga sukses', async () => {
+  const today = '2026-10-09';
+  _resetPeminjamanMockState(today);
+  setMockToday(today);
+  _setMockCurrentUserOverride(mockUsers[0]);
+
+  const prevWindow = globalThis.window;
+  const windowListeners = new Map();
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+      windowListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      windowListeners.get(type)?.delete(fn);
+    },
+    dispatchEvent() {},
+  };
+
+  function makeButton(initialText = '') {
+    return {
+      disabled: false,
+      textContent: initialText,
+      focus() {},
+    };
+  }
+
+  function makeDialog(id, extraButtons = {}) {
+    let outerWrites = 0;
+    const dlg = {
+      id,
+      open: false,
+      showModalCount: 0,
+      closeCount: 0,
+      listeners: new Map(),
+      buttons: extraButtons,
+      get outerHTML() {
+        return `<dialog id="${id}"></dialog>`;
+      },
+      set outerHTML(_val) {
+        outerWrites += 1;
+      },
+      get outerWriteCount() {
+        return outerWrites;
+      },
+      showModal() {
+        this.open = true;
+        this.showModalCount += 1;
+        events.push(`${id}:showModal`);
+      },
+      close() {
+        this.open = false;
+        this.closeCount += 1;
+        events.push(`${id}:close`);
+      },
+      addEventListener(type, fn) {
+        if (!this.listeners.has(type)) this.listeners.set(type, new Set());
+        this.listeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        this.listeners.get(type)?.delete(fn);
+      },
+      querySelector(sel) {
+        for (const [key, btn] of Object.entries(this.buttons)) {
+          if (sel.includes(key)) return btn;
+        }
+        return null;
+      },
+      focus() {},
+    };
+    return dlg;
+  }
+
+  function makeCalNode() {
+    const calListeners = new Map();
+    const calDlg = makeDialog('cal-dialog');
+    const content = {
+      innerHTML: '',
+      querySelector() {
+        return null;
+      },
+    };
+    return {
+      innerHTML: '',
+      addEventListener(type, fn) {
+        if (!calListeners.has(type)) calListeners.set(type, new Set());
+        calListeners.get(type).add(fn);
+      },
+      removeEventListener(type, fn) {
+        calListeners.get(type)?.delete(fn);
+      },
+      dispatchClick(target) {
+        for (const fn of calListeners.get('click') || []) {
+          fn({ target });
+        }
+      },
+      querySelector(sel) {
+        if (sel === 'dialog') return calDlg;
+        if (sel === '#calendar-content') return content;
+        return null;
+      },
+    };
+  }
+
+  const events = [];
+  let htmlWrites = 0;
+  let dialogs = {};
+  let inputs = {};
+  let calContainer = makeCalNode();
+
+  const rootListeners = new Map();
+  const resetNodesPerRender = () => {
+    calContainer = makeCalNode();
+    dialogs = {
+      confirm: makeDialog('dialog-konfirmasi-kirim', {
+        'tutup-dialog-konfirmasi': makeButton('Kembali'),
+        'konfirmasi-kirim': makeButton('Kirim'),
+      }),
+      batal: makeDialog('dialog-batal', {
+        'tutup-dialog-batal': makeButton('Kembali'),
+        'konfirmasi-batal': makeButton('Batalkan'),
+      }),
+      error: makeDialog('dialog-galat-kirim', {
+        'tutup-dialog-galat': makeButton('Mengerti'),
+      }),
+      sukses: makeDialog('dialog-sukses', {
+        'ke-detail-sukses': makeButton('Kembali'),
+      }),
+    };
+    inputs = {
+      jumlah: { value: '1', focus() {} },
+      keperluan: { value: 'Kegiatan Himpunan', focus() {} },
+      kirimBtn: makeButton('Kirim Pengajuan'),
+      batalBtn: makeButton('Batal'),
+    };
+  };
+  resetNodesPerRender();
+
+  const root = {
+    _html: '',
+    get innerHTML() {
+      return this._html;
+    },
+    set innerHTML(val) {
+      this._html = val;
+      htmlWrites += 1;
+      resetNodesPerRender();
+    },
+    addEventListener(type, fn) {
+      if (!rootListeners.has(type)) rootListeners.set(type, new Set());
+      rootListeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      rootListeners.get(type)?.delete(fn);
+    },
+    querySelector(sel) {
+      if (sel === '#calendar-container') return calContainer;
+      if (sel === '#dialog-konfirmasi-kirim') return dialogs.confirm;
+      if (sel === '#dialog-batal') return dialogs.batal;
+      if (sel === '#dialog-galat-kirim') return dialogs.error;
+      if (sel === '#dialog-sukses') return dialogs.sukses;
+      if (sel === '#input-jumlah') return inputs.jumlah;
+      if (sel === '#input-keperluan') return inputs.keperluan;
+      if (sel === '[data-action="kirim"]') return inputs.kirimBtn;
+      if (sel === '[data-action="batal"]') return inputs.batalBtn;
+      return null;
+    },
+  };
+
+  const clickAction = async (action) => {
+    const target = {
+      closest(sel) {
+        if (sel === '[data-action]') {
+          return {
+            getAttribute(attr) {
+              return attr === 'data-action' ? action : null;
+            },
+          };
+        }
+        return null;
+      },
+    };
+    for (const fn of [...(rootListeners.get('click') || [])]) {
+      await fn({ target });
+    }
+  };
+
+  try {
+    await AjukanPage.mount(root, { params: { id: 'inv-1' }, user: mockUsers[0] });
+    // 1 skeleton + 1 loaded
+    assert.equal(htmlWrites, 2);
+
+    // Pilih tanggal lewat kalender & klik terapkan
+    calContainer.dispatchClick({
+      closest(sel) {
+        if (sel === 'button[data-action]') {
+          return {
+            getAttribute(attr) {
+              if (attr === 'data-action') return 'pilih-tanggal';
+              if (attr === 'data-date') return '2026-10-15';
+              return null;
+            },
+          };
+        }
+        return null;
+      },
+    });
+    calContainer.dispatchClick({
+      closest(sel) {
+        if (sel === 'button[data-action]') {
+          return {
+            getAttribute(attr) {
+              if (attr === 'data-action') return 'pilih-tanggal';
+              if (attr === 'data-date') return '2026-10-17';
+              return null;
+            },
+          };
+        }
+        return null;
+      },
+    });
+    calContainer.dispatchClick({
+      closest(sel) {
+        if (sel === 'button[data-action]') {
+          return {
+            getAttribute(attr) {
+              if (attr === 'data-action') return 'terapkan';
+              return null;
+            },
+          };
+        }
+        return null;
+      },
+    });
+
+    assert.equal(htmlWrites, 3, 'renderPage dipanggil sekali saat menerapkan tanggal');
+    const htmlWritesBeforeSubmit = htmlWrites;
+    const confirmRef = dialogs.confirm;
+    const suksesRef = dialogs.sukses;
+
+    // Isi keperluan & klik Kirim Pengajuan
+    inputs.keperluan.value = 'Uji anti re-render modal';
+    await clickAction('kirim');
+
+    assert.equal(confirmRef.open, true);
+    assert.equal(confirmRef.showModalCount, 1, 'dialog konfirmasi dibuka sekali');
+    assert.equal(htmlWrites, htmlWritesBeforeSubmit, 'buka dialog konfirmasi tidak boleh re-render halaman');
+
+    // Klik Ya, Kirim inside dialog konfirmasi
+    await clickAction('konfirmasi-kirim');
+
+    assert.equal(
+      htmlWrites,
+      htmlWritesBeforeSubmit,
+      'kirim sukses tidak boleh me-render ulang seluruh halaman'
+    );
+    assert.equal(
+      confirmRef.outerWriteCount,
+      0,
+      'dialog konfirmasi tidak boleh di-replace via outerHTML saat loading'
+    );
+    assert.equal(
+      confirmRef.showModalCount,
+      1,
+      'dialog konfirmasi tidak boleh di-trigger ulang showModal()'
+    );
+    assert.equal(suksesRef.showModalCount, 1, 'dialog sukses dibuka tepat sekali');
+    assert.equal(suksesRef.open, true);
+    assert.equal(confirmRef.open, false);
+    assert.deepEqual(
+      events,
+      [
+        'cal-dialog:close',
+        'dialog-konfirmasi-kirim:showModal',
+        'dialog-sukses:showModal',
+        'dialog-konfirmasi-kirim:close',
+      ],
+      'dialog sukses harus dibuka sebelum dialog konfirmasi ditutup agar transisi bersih'
+    );
+    assert.equal(confirmRef.buttons['konfirmasi-kirim'].textContent, 'Kirim');
+    assert.equal(confirmRef.buttons['konfirmasi-kirim'].disabled, false);
+  } finally {
+    AjukanPage.unmount();
+    globalThis.window = prevWindow;
+  }
+});

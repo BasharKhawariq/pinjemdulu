@@ -205,6 +205,21 @@ export class RangeCalendar {
       earliest,
     });
 
+    let statusContentHtml = html`${statusAria}`;
+    if (this.state.mulai && this.state.selesai) {
+      const startDateObj = isoToDate(this.state.mulai);
+      const prepDate = startDateObj
+        ? new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate() - 1)
+        : null;
+      const prepDateStr = prepDate ? formatTanggal(dateToISO(prepDate)) : '-';
+      const rentangText = `Pinjam ${formatTanggal(this.state.mulai)} - ${formatTanggal(this.state.selesai)}.`;
+      const prepText = `Barang disiapkan ${prepDateStr}.`;
+      statusContentHtml = html`
+        <span class="block text-zinc-700">${rentangText}</span>
+        <span class="mt-0.5 block text-zinc-500">${prepText}</span>
+      `;
+    }
+
     const adaPilihan = Boolean(this.state.mulai || this.state.selesai);
     const selesaiTerpilih = Boolean(this.state.mulai && this.state.selesai);
 
@@ -269,9 +284,9 @@ export class RangeCalendar {
       </div>
 
       <!-- Status Info / Aria Live -->
-      <div class="bg-zinc-50/50 px-4 py-3 text-center border-t border-zinc-100">
+      <div class="bg-zinc-50/50 px-4 py-3 text-left border-t border-zinc-100">
         <p class="text-[11px] font-medium leading-relaxed text-zinc-600" aria-live="polite">
-          ${statusAria}
+          ${statusContentHtml}
         </p>
       </div>
 
@@ -310,7 +325,7 @@ export class RangeCalendar {
             type="button"
             data-action="reset-pilihan"
             ${!adaPilihan ? raw('disabled') : ''}
-            class="${buttonClass({ variant: 'ghost', size: 'sm' })} text-zinc-500 hover:text-zinc-900 disabled:opacity-40"
+            class="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-lg px-3 text-xs font-medium text-zinc-600 transition-all duration-150 hover:bg-zinc-100 hover:text-zinc-900 active:scale-[0.98] active:bg-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-40"
           >
             Reset
           </button>
@@ -346,7 +361,6 @@ export class RangeCalendar {
 
     // Logika warna & pola berdasarkan status & seleksi
     let bgClass = 'hover:bg-zinc-100 text-zinc-700';
-    let rangeClass = '';
 
     if (day.disabled) {
       if (day.status === 'booked') {
@@ -359,8 +373,7 @@ export class RangeCalendar {
     } else if (day.isStart || day.isEnd) {
       bgClass = 'bg-primary text-primary-foreground font-bold rounded-full z-10';
     } else if (day.inRange) {
-      bgClass = 'bg-primary/10 text-primary font-medium';
-      rangeClass = 'absolute inset-y-0 -inset-x-0.5 bg-primary/10';
+      bgClass = 'text-primary font-semibold z-10';
     } else if (day.status === 'buffer_prep' || day.status === 'buffer_check') {
       bgClass = 'bg-day-buffer/40 text-day-buffer-foreground hover:bg-day-buffer/60';
     } else if (day.status === 'partial') {
@@ -390,11 +403,15 @@ export class RangeCalendar {
     const tglFormatted = formatTanggal(day.iso);
     const ariaLabel = `${tglFormatted}: ${labelKeadaan}`;
 
+    const showMidBand = Boolean(day.inRange && !day.isStart && !day.isEnd);
+    const showStartBand = Boolean(day.inRange && day.isStart && !day.isEnd);
+    const showEndBand = Boolean(day.inRange && day.isEnd && !day.isStart);
+
     return html`
       <div class="relative aspect-square w-full" role="gridcell">
-        ${day.inRange && !day.isStart && !day.isEnd ? html`<div class="${rangeClass}"></div>` : ''}
-        ${day.inRange && day.isStart ? html`<div class="absolute inset-y-0 right-0 w-1/2 bg-primary/10"></div>` : ''}
-        ${day.inRange && day.isEnd ? html`<div class="absolute inset-y-0 left-0 w-1/2 bg-primary/10"></div>` : ''}
+        ${showMidBand ? html`<div aria-hidden="true" class="pd-cal-range-band pointer-events-none absolute inset-0"></div>` : ''}
+        ${showStartBand ? html`<div aria-hidden="true" class="pd-cal-range-band pointer-events-none absolute inset-y-0 left-1/2 right-0"></div>` : ''}
+        ${showEndBand ? html`<div aria-hidden="true" class="pd-cal-range-band pointer-events-none absolute inset-y-0 left-0 right-1/2"></div>` : ''}
         
         <button
           type="button"

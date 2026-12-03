@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import * as KelolaPengembalianPage from '../js/pages/kelola-pengembalian.js';
+import { setMockEnabled } from '../js/services/client.js';
 
 test('pages-kelola-pengembalian: render merender judul, search input, filter button, tabel, dan filter modal', () => {
   const html = KelolaPengembalianPage.render();
@@ -112,24 +113,203 @@ test('pages-kelola-pengembalian: alur modal detail, form persetujuan, dan form p
   // Tutup sukses dialog
   await root.triggerClick({ action: 'close-modal' });
 
-  // Test 3: Alur Penolakan (Rejection)
+  // Test 3: Alur Penolakan (Rejection): form alasan penolakan -> konfirmasi penolakan -> eksekusi
   await root.triggerClick({ action: 'late', id: 'pinjam-12' });
-  assert.ok(root.innerHTML.includes('Tolak pengajuan pengembalian?'));
-  assert.ok(root.innerHTML.includes('Periksa kembali data pengajuan yang akan anda tolak'));
-
-  // Lanjut ke modal form alasan penolakan
-  await root.triggerClick({ action: 'open-form-reject' });
+  assert.equal(root.innerHTML.includes('Tolak pengajuan pengembalian?'), false);
   assert.ok(root.innerHTML.includes('Pengembalian Ditolak'));
   assert.ok(root.innerHTML.includes('Alasan Penolakan'));
   assert.ok(root.innerHTML.includes('Masukkan alasan penolakan'));
+  assert.ok(root.innerHTML.includes('data-action="prompt-confirm-reject"'));
 
-  // Eksekusi tolak -> Sukses tolak
+  // Validasi alasan kosong tetap di form-reject dengan pesan inline & tanpa alert/toast di atas tabel
+  const origQuerySelector = root.querySelector.bind(root);
+  let rejectInputVal = '';
+  root.querySelector = (sel) => {
+    if (sel === '#form-alasan-penolakan') return { value: rejectInputVal };
+    return origQuerySelector(sel);
+  };
+  await root.triggerClick({ action: 'prompt-confirm-reject' });
+  assert.ok(root.innerHTML.includes('id="return-rejection-error"'));
+  assert.equal(root.innerHTML.includes('id="toast-pengembalian"'), false);
+
+  // Isi alasan & klik Kirim -> muncul modal konfirmasi Tolak pengajuan pengembalian?
+  rejectInputVal = 'Barang tidak sesuai';
+  await root.triggerClick({ action: 'prompt-confirm-reject' });
+  assert.ok(root.innerHTML.includes('Tolak pengajuan pengembalian?'));
+  assert.ok(root.innerHTML.includes('Periksa kembali data pengajuan yang akan anda tolak'));
+  assert.ok(root.innerHTML.includes('data-action="back-to-form-reject"'));
+  assert.ok(root.innerHTML.includes('data-action="execute-reject"'));
+
+  // Kembali ke form menjaga alasan tetap terisi
+  await root.triggerClick({ action: 'back-to-form-reject' });
+  assert.ok(root.innerHTML.includes('Pengembalian Ditolak'));
+  assert.ok(root.innerHTML.includes('Barang tidak sesuai'));
+
+  // Lanjut konfirmasi lalu eksekusi tolak -> Sukses tolak
+  await root.triggerClick({ action: 'prompt-confirm-reject' });
   await root.triggerClick({ action: 'execute-reject' });
   assert.ok(root.innerHTML.includes('Pengembalian Berhasil Ditolak!'));
   assert.ok(root.innerHTML.includes('Persetujuan pengembalian dan data berhasil ditolak.'));
+  assert.equal(root.innerHTML.includes('id="toast-pengembalian"'), false);
 
   // Tutup dialog
   await root.triggerClick({ action: 'close-modal' });
 
   KelolaPengembalianPage.unmount();
+});
+
+test('pages-kelola-pengembalian: alert error di atas tabel otomatis hilang setelah timer debounce selesai', async () => {
+  const scheduled = [];
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    if (ms === 3000) {
+      const token = { fn, ms, cleared: false };
+      scheduled.push(token);
+      return token;
+    }
+    return origSetTimeout(fn, ms, ...args);
+  };
+  globalThis.clearTimeout = (token) => {
+    if (token && typeof token === 'object' && 'cleared' in token) {
+      token.cleared = true;
+      return;
+    }
+    return origClearTimeout(token);
+  };
+
+  let removed = false;
+  const listeners = {};
+  const toastEl = {
+    remove() {
+      removed = true;
+    },
+  };
+  const root = {
+    innerHTML: '',
+    addEventListener(evt, fn) {
+      listeners[evt] = fn;
+    },
+    removeEventListener(evt) {
+      delete listeners[evt];
+    },
+    querySelector(sel) {
+      if (sel === 'tbody') return { innerHTML: '' };
+      if (sel === '#toast-pengembalian') return toastEl;
+      if (sel === '#form-alasan-penolakan') return { value: 'Barang rusak berat' };
+      return null;
+    },
+  };
+
+  try {
+    await KelolaPengembalianPage.mount(root);
+    // Kirim reject tanpa memilih baris modalRow -> memicu catch error & toast di atas tabel
+    await listeners.click({
+      target: {
+        closest: (s) => (s === '[data-action]' ? { dataset: { action: 'execute-reject' } } : null),
+        matches: () => false,
+      },
+    });
+    assert.ok(root.innerHTML.includes('id="toast-pengembalian"'));
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].ms, 3000);
+
+    // Jalankan timer debounce/auto-dismiss
+    scheduled[0].fn();
+    assert.equal(removed, true, 'alert di atas tabel harus otomatis dihapus saat timer berakhir');
+  } finally {
+    KelolaPengembalianPage.unmount();
+    globalThis.setTimeout = origSetTimeout;
+    globalThis.clearTimeout = origClearTimeout;
+  }
+});
+
+test('pages-kelola-pengembalian: execute-approve mengirim jumlah sesuai jumlahPinjam baris (misal 2), bukan fallback 1', async () => {
+  const origFetch = globalThis.fetch;
+  let capturedSetujuiFormData = null;
+
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes('/api/kelola-pengembalian/42/setujui')) {
+      capturedSetujuiFormData = options.body;
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        async json() {
+          return { message: 'Pengembalian disetujui' };
+        },
+      };
+    }
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      async json() {
+        return {
+          data: [
+            {
+              idPengembalian: 42,
+              idPeminjaman: 99,
+              namaPeminjam: 'Muhammad Rifqi',
+              nimPeminjam: '2441720001',
+              okiPeminjam: 'PP',
+              namaBarang: 'Tenda Dome Kapasitas 4 Orang',
+              jumlahPinjam: 2,
+              tglMulai: '2026-11-22',
+              tglSelesai: '2026-11-23',
+              tanggalDikembalikan: '2026-11-27',
+              status: 'Menunggu',
+            },
+          ],
+        };
+      },
+    };
+  };
+
+  setMockEnabled(false);
+
+  const listeners = {};
+  const root = {
+    innerHTML: '',
+    addEventListener(evt, fn) {
+      listeners[evt] = fn;
+    },
+    removeEventListener(evt) {
+      delete listeners[evt];
+    },
+    querySelector(sel) {
+      if (sel === 'tbody') return { innerHTML: '' };
+      if (sel === '#form-tanggal-pengembalian') return { value: '2026-11-27' };
+      if (sel === '#form-sanksi') return { value: '-' };
+      return null;
+    },
+  };
+
+  const click = async (dataset) => {
+    await listeners.click({
+      target: {
+        closest: (s) => (s === '[data-action]' ? { dataset } : null),
+        matches: () => false,
+      },
+    });
+  };
+
+  try {
+    await KelolaPengembalianPage.mount(root);
+    await click({ action: 'confirm', id: '42' });
+    await click({ action: 'open-form-approve' });
+    assert.ok(root.innerHTML.includes('value="2"'), 'form harus menampilkan Jumlah Unit = 2');
+
+    await click({ action: 'prompt-submit-form' });
+    await click({ action: 'execute-approve' });
+
+    assert.ok(capturedSetujuiFormData instanceof FormData, 'payload setujui harus FormData');
+    assert.equal(capturedSetujuiFormData.get('jumlah'), '2', 'jumlah pada FormData wajib mengikuti jumlahPinjam (2), bukan 1');
+    assert.equal(capturedSetujuiFormData.get('tanggal'), '2026-11-27');
+    assert.ok(root.innerHTML.includes('Pengembalian Berhasil!'));
+  } finally {
+    KelolaPengembalianPage.unmount();
+    setMockEnabled(null);
+    globalThis.fetch = origFetch;
+  }
 });

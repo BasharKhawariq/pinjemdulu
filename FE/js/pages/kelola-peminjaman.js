@@ -352,11 +352,21 @@ function renderPagination() {
   });
 }
 
+function isPickupNotStarted(data = pickupData) {
+  return Boolean(data?.startDate && todayIsoDate() < data.startDate);
+}
+
 function renderModal() {
   if (pickupModal) {
-    const isNotStarted = Boolean(pickupData.startDate && todayIsoDate() < pickupData.startDate);
+    const isNotStarted = isPickupNotStarted();
     const minDate = pickupData.startDate || todayIsoDate();
     const maxDate = pickupData.endDate || "";
+    const dateBoxClass = isNotStarted
+      ? "relative flex h-12 w-full cursor-not-allowed items-center rounded-xl border border-slate-200 bg-slate-100 px-4 opacity-60"
+      : `relative flex h-12 w-full cursor-pointer items-center rounded-xl border ${pickupData.tanggalError ? "border-rose-400" : "border-slate-200"} bg-white px-4 transition-colors hover:border-slate-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15`;
+    const photoButtonClass = isNotStarted
+      ? "flex min-h-[150px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-100 p-4 text-center opacity-60 cursor-not-allowed"
+      : `flex min-h-[150px] w-full flex-col items-center justify-center rounded-2xl border border-dashed ${pickupData.fotoError ? "border-rose-400" : "border-slate-300"} bg-slate-50 p-4 text-center transition-colors hover:bg-slate-100`;
     return `<div class="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/40 backdrop-blur-sm p-4" data-modal-backdrop>
       <section role="dialog" aria-modal="true" aria-labelledby="pickup-title" class="pd-pop-in max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl">
         <h2 id="pickup-title" class="text-2xl font-semibold tracking-tight text-slate-900">Pengambilan Barang</h2>
@@ -367,14 +377,14 @@ function renderModal() {
         <div class="mt-5 space-y-4 text-sm">
           <div>
             <label for="tanggal-pengambilan" class="mb-2 block text-sm font-semibold text-slate-900">Tanggal Pengambilan</label>
-            <div data-action="open-pickup-date" class="relative flex h-12 w-full cursor-pointer items-center rounded-xl border ${pickupData.tanggalError ? 'border-rose-400' : 'border-slate-200'} bg-white px-4 transition-colors hover:border-slate-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15">
-              <span id="pickup-date-display" class="pointer-events-none flex-1 text-sm ${pickupData.tanggalPengambilan ? 'text-slate-800' : 'text-slate-400'}">${pickupData.tanggalPengambilan ? escapeHtml(dateLabel(pickupData.tanggalPengambilan)) : 'Pilih Tanggal'}</span>
+            <div data-action="open-pickup-date" ${isNotStarted ? 'aria-disabled="true"' : ''} class="${dateBoxClass}">
+              <span id="pickup-date-display" class="pointer-events-none flex-1 text-sm ${pickupData.tanggalPengambilan && !isNotStarted ? 'text-slate-800' : 'text-slate-400'}">${pickupData.tanggalPengambilan && !isNotStarted ? escapeHtml(dateLabel(pickupData.tanggalPengambilan)) : 'Pilih Tanggal'}</span>
               <span class="pointer-events-none ml-3 text-slate-400">${renderIcon('CalendarDays', 'h-5 w-5 text-slate-400')}</span>
-              <input type="date" id="tanggal-pengambilan" aria-label="Pilih tanggal pengambilan" min="${escapeHtml(minDate)}" ${maxDate ? `max="${escapeHtml(maxDate)}"` : ''} value="${escapeHtml(pickupData.tanggalPengambilan)}" class="pointer-events-none absolute inset-0 h-full w-full cursor-pointer opacity-0" style="color-scheme:light">
+              <input type="date" id="tanggal-pengambilan" aria-label="Pilih tanggal pengambilan" min="${escapeHtml(minDate)}" ${maxDate ? `max="${escapeHtml(maxDate)}"` : ''} value="${escapeHtml(isNotStarted ? '' : pickupData.tanggalPengambilan)}" ${isNotStarted ? 'disabled' : ''} class="pointer-events-none absolute inset-0 h-full w-full ${isNotStarted ? 'cursor-not-allowed' : 'cursor-pointer'} opacity-0" style="color-scheme:light">
             </div>
             ${pickupData.tanggalError ? `<p id="pickup-date-error" role="alert" class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.tanggalError)}</p>` : ''}
           </div>
-          <div><p class="mb-2 text-sm font-semibold text-slate-900">Foto Barang</p><button type="button" data-action="choose-pickup-photo" class="flex min-h-[150px] w-full flex-col items-center justify-center rounded-2xl border border-dashed ${pickupData.fotoError ? 'border-rose-400' : 'border-slate-300'} bg-slate-50 p-4 text-center transition-colors hover:bg-slate-100">${pickupData.fotoPengambilan ? `<img src="${escapeHtml(pickupData.fotoPengambilan)}" alt="Foto barang" class="max-h-32 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-10 w-10 object-contain"><span class="text-xs font-semibold text-slate-700">Seret foto ke sini, atau Pilih File</span><span class="mt-1 text-[10px] text-slate-400">File harus berformat JPG atau PNG dengan ukuran maksimal 2 MB.</span>`}</button><input id="pickup-photo" type="file" accept="image/jpeg,image/png,image/jpg" class="sr-only">${pickupData.error ? `<p class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.error)}</p>` : ""}${pickupData.fotoError ? `<p role="alert" class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.fotoError)}</p>` : ""}</div>
+          <div><p class="mb-2 text-sm font-semibold text-slate-900">Foto Barang</p><button type="button" data-action="choose-pickup-photo" ${isNotStarted ? 'disabled aria-disabled="true"' : ''} class="${photoButtonClass}">${pickupData.fotoPengambilan && !isNotStarted ? `<img src="${escapeHtml(pickupData.fotoPengambilan)}" alt="Foto barang" class="max-h-32 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-10 w-10 object-contain"><span class="text-xs font-semibold text-slate-700">Seret foto ke sini, atau Pilih File</span><span class="mt-1 text-[10px] text-slate-400">File harus berformat JPG atau PNG dengan ukuran maksimal 2 MB.</span>`}</button><input id="pickup-photo" type="file" accept="image/jpeg,image/png,image/jpg" ${isNotStarted ? 'disabled' : ''} class="sr-only">${pickupData.error ? `<p class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.error)}</p>` : ""}${pickupData.fotoError ? `<p role="alert" class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.fotoError)}</p>` : ""}</div>
         </div>
         <div class="mt-6 flex justify-end gap-3"><button type="button" data-action="close-pickup" class="rounded-xl border border-slate-200 bg-white px-6 py-3 text-sm font-semibold text-slate-600 button-hover-soft-red">Batal</button><button type="button" data-action="submit-pickup" ${isNotStarted ? 'disabled class="rounded-xl bg-slate-300 px-6 py-3 text-sm font-semibold text-slate-500 cursor-not-allowed shadow-none"' : 'class="rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-white shadow-sm button-hover-soft-primary"'}>Kirim</button></div>
       </section>
@@ -703,6 +713,7 @@ export async function mount(root) {
       return;
     }
     if (action === "open-pickup-date") {
+      if (isPickupNotStarted()) return;
       const dateInput = rootElement.querySelector("#tanggal-pengambilan");
       if (dateInput) {
         if (typeof dateInput.showPicker === "function") dateInput.showPicker();
@@ -714,6 +725,7 @@ export async function mount(root) {
       return;
     }
     if (action === "choose-pickup-photo") {
+      if (isPickupNotStarted()) return;
       rootElement.querySelector("#pickup-photo")?.click();
       return;
     }
@@ -970,6 +982,7 @@ export async function mount(root) {
       return;
     }
     if (event.target.id === "tanggal-pengambilan") {
+      if (isPickupNotStarted()) return;
       pickupData.tanggalPengambilan = event.target.value;
       pickupData.tanggalError = "";
       const dateDisplay = rootElement.querySelector("#pickup-date-display");
@@ -985,6 +998,7 @@ export async function mount(root) {
       return;
     }
     if (event.target.id !== "pickup-photo") return;
+    if (isPickupNotStarted()) return;
     const file = event.target.files?.[0];
     if (!file) return;
     const error = validateFotoFile(file);

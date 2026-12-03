@@ -19,11 +19,12 @@ export const TAB_PENGAJUAN_PJ = [
  * @returns {string} pesan galat, atau '' bila valid
  */
 export function validateLampiran(file) {
-  if (!file || !file.name) return 'Lampiran surat wajib diunggah.';
-  const ext = String(file.name).split('.').pop().toLowerCase();
+  const target = file && typeof file === 'object' && file.file ? file.file : file;
+  if (!target || !target.name) return 'Lampiran surat wajib diunggah.';
+  const ext = String(target.name).split('.').pop().toLowerCase();
   if (!EKSTENSI_LAMPIRAN.includes(ext)) return 'Format lampiran harus JPG, PNG, atau PDF.';
-  if (!(Number(file.size) > 0)) return 'Lampiran surat tidak boleh kosong.';
-  if (Number(file.size) > MAKS_UKURAN_LAMPIRAN) return 'Ukuran lampiran maksimal 2MB.';
+  if (!(Number(target.size) > 0)) return 'Lampiran surat tidak boleh kosong.';
+  if (Number(target.size) > MAKS_UKURAN_LAMPIRAN) return 'Ukuran lampiran maksimal 2MB.';
   return '';
 }
 

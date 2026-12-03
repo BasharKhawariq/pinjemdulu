@@ -675,10 +675,16 @@ function renderManagementModal() {
     const start = String(managementModalRow?.mulai || managementModalRow?.startDate || managementModalRow?.tanggalMulai || '').slice(0, 10);
     const end = String(managementModalRow?.selesai || managementModalRow?.endDate || managementModalRow?.tanggalSelesai || '').slice(0, 10);
     const isNotStarted = Boolean(start && todayIsoDate() < start);
+    const dateInputClass = isNotStarted
+      ? 'h-12 w-full rounded-2xl border border-slate-200 bg-slate-100 px-4 text-sm font-medium text-transparent opacity-60 cursor-not-allowed outline-none'
+      : `h-12 w-full rounded-2xl border border-slate-100 bg-white px-4 text-sm font-medium ${managementPickupDate ? 'text-slate-800' : 'text-transparent'} outline-none transition focus:border-slate-300 focus:ring-2 focus:ring-slate-100`;
+    const photoButtonClass = isNotStarted
+      ? 'flex min-h-[150px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-100 p-4 text-center opacity-60 cursor-not-allowed'
+      : 'flex min-h-[150px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center transition-colors hover:bg-slate-100';
     return shell('Pengambilan Barang', `<div class="space-y-4">
       ${isNotStarted ? `<div class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800"><span class="font-semibold">Perhatian:</span> Periode peminjaman baru dimulai pada tanggal <strong>${escapeHtml(formatDateEnOrId(start))}</strong>. Pengambilan barang belum dapat diproses sebelum tanggal mulai.</div>` : ''}
-      <div><label for="dashboard-pickup-date" class="mb-2 block text-sm font-semibold text-slate-900">Tanggal Pengambilan</label><div class="relative"><input id="dashboard-pickup-date" type="date" ${start ? `min="${escapeHtml(start)}"` : ''} ${end ? `max="${escapeHtml(end)}"` : ''} value="${escapeHtml(managementPickupDate)}" class="h-12 w-full rounded-2xl border border-slate-100 bg-white px-4 text-sm font-medium ${managementPickupDate ? 'text-slate-800' : 'text-transparent'} outline-none transition focus:border-slate-300 focus:ring-2 focus:ring-slate-100">${managementPickupDate ? '' : '<span class="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm font-medium text-slate-400">Pilih tanggal</span>'}</div></div>
-      <div><p class="mb-2 text-sm font-semibold text-slate-900">Foto Barang</p><button type="button" data-action="management-choose-pickup-photo" class="flex min-h-[150px] w-full flex-col items-center justify-center rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-4 text-center transition-colors hover:bg-slate-100">${managementPickupPhoto ? `<img src="${escapeHtml(managementPickupPhoto)}" alt="Foto barang" class="max-h-32 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-10 w-10 object-contain"><span class="text-xs font-semibold text-slate-700">Seret foto ke sini, atau Pilih File</span><span class="mt-1 text-[10px] text-slate-400">File harus berformat JPG atau PNG dengan ukuran maksimal 2 MB.</span>`}</button><input id="dashboard-pickup-photo" type="file" accept="image/jpeg,image/png,image/jpg" class="sr-only">${managementPickupPhotoError ? `<p class="mt-1 text-xs text-rose-600">${escapeHtml(managementPickupPhotoError)}</p>` : ''}</div>
+      <div><label for="dashboard-pickup-date" class="mb-2 block text-sm font-semibold text-slate-900">Tanggal Pengambilan</label><div class="relative"><input id="dashboard-pickup-date" type="date" ${start ? `min="${escapeHtml(start)}"` : ''} ${end ? `max="${escapeHtml(end)}"` : ''} value="${escapeHtml(isNotStarted ? '' : managementPickupDate)}" ${isNotStarted ? 'disabled' : ''} class="${dateInputClass}">${managementPickupDate && !isNotStarted ? '' : '<span class="pointer-events-none absolute inset-y-0 left-4 flex items-center text-sm font-medium text-slate-400">Pilih tanggal</span>'}</div></div>
+      <div><p class="mb-2 text-sm font-semibold text-slate-900">Foto Barang</p><button type="button" data-action="management-choose-pickup-photo" ${isNotStarted ? 'disabled aria-disabled="true"' : ''} class="${photoButtonClass}">${managementPickupPhoto && !isNotStarted ? `<img src="${escapeHtml(managementPickupPhoto)}" alt="Foto barang" class="max-h-32 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-10 w-10 object-contain"><span class="text-xs font-semibold text-slate-700">Seret foto ke sini, atau Pilih File</span><span class="mt-1 text-[10px] text-slate-400">File harus berformat JPG atau PNG dengan ukuran maksimal 2 MB.</span>`}</button><input id="dashboard-pickup-photo" type="file" accept="image/jpeg,image/png,image/jpg" ${isNotStarted ? 'disabled' : ''} class="sr-only">${managementPickupPhotoError ? `<p class="mt-1 text-xs text-rose-600">${escapeHtml(managementPickupPhotoError)}</p>` : ''}</div>
       ${managementError ? `<p role="alert" class="text-xs text-red-600">${escapeHtml(managementError)}</p>` : ''}</div>`, `${primary('management-close','Batal','border border-slate-200 bg-white text-slate-600','button-hover-soft-red')}${isNotStarted ? '<button type="button" disabled class="rounded-xl bg-slate-300 px-6 py-3 text-sm font-semibold text-slate-500 cursor-not-allowed shadow-none">Kirim</button>' : primary('management-submit-pickup','Kirim')}`);
   }
 
@@ -716,7 +722,7 @@ function renderDashboardReturnFormPage() {
         <div class="space-y-1.5"><label class="block text-sm font-medium text-slate-700">OKI Peminjam</label><input type="text" readonly value="${escapeHtml(org)}" class="${readonlyClass}"></div>
         <div class="space-y-1.5"><label class="block text-sm font-medium text-slate-700">Barang Dipinjam</label><input type="text" readonly value="${escapeHtml(item)}" class="${readonlyClass}"></div>
         <div class="space-y-1.5"><label class="block text-sm font-medium text-slate-700">Keperluan Peminjaman Barang</label><input type="text" readonly value="${escapeHtml(row.keperluan || 'Kebutuhan kegiatan')}" class="${readonlyClass}"></div>
-        <div class="space-y-1.5"><label class="block text-sm font-medium text-slate-700">Jumlah Unit</label><input type="text" readonly value="${escapeHtml(row.jumlahPinjam ?? row.jumlahUnit ?? 1)}" class="${readonlyClass}"></div>
+        <div class="space-y-1.5"><label class="block text-sm font-medium text-slate-700">Jumlah Unit</label><input type="text" readonly value="${escapeHtml(row.jumlahPinjam ?? row.jumlahUnit ?? row.jumlah ?? 1)}" class="${readonlyClass}"></div>
         <div class="space-y-1.5"><label for="dashboard-return-date" class="block text-sm font-medium text-slate-700">Tanggal Pengembalian</label><div data-action="management-open-return-date" class="relative flex min-h-[46px] w-full cursor-pointer items-center rounded-xl border ${managementReturnDateError ? 'border-rose-400' : 'border-slate-200'} bg-white px-4 py-3 transition-colors hover:border-slate-300 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/15"><span id="dashboard-return-date-display" class="pointer-events-none flex-1 text-sm ${managementReturnDate ? 'text-slate-800' : 'text-slate-400'}">${managementReturnDate ? escapeHtml(formatDateEnOrId(managementReturnDate)) : 'Pilih Tanggal'}</span><span class="pointer-events-none ml-3 text-slate-400">${renderIcon('CalendarDays', 'h-5 w-5 text-slate-400')}</span><input type="date" id="dashboard-return-date" aria-label="Pilih tanggal pengembalian" min="${todayIsoDate()}" value="${escapeHtml(managementReturnDate)}" class="absolute inset-0 h-full w-full cursor-pointer opacity-0" style="color-scheme:light"></div>${managementReturnDateError ? `<p id="dashboard-return-date-error" role="alert" class="text-xs text-rose-600">${escapeHtml(managementReturnDateError)}</p>` : ''}</div>
         <div class="space-y-1.5"><label for="dashboard-return-sanction" class="block text-sm font-medium text-slate-700">Sanksi / Catatan</label><textarea id="dashboard-return-sanction" rows="3" placeholder="Masukkan sanksi atau catatan" class="${fieldClass} resize-none ${managementReturnSanksiError ? 'border-rose-400' : ''}">${escapeHtml(managementReturnSanksi)}</textarea>${managementReturnSanksiError ? `<p id="dashboard-return-sanction-error" role="alert" class="text-xs text-rose-600">${escapeHtml(managementReturnSanksiError)}</p>` : ''}</div>
         <div class="space-y-2"><p class="text-sm font-medium text-slate-700">Kondisi Barang Saat Dikembalikan</p><div class="flex flex-col items-start gap-3 text-sm text-slate-700"><label class="inline-flex cursor-pointer items-center gap-2 transition-colors hover:text-primary"><input class="accent-[var(--color-primary)]" type="radio" name="dashboard-return-condition" value="baik" ${managementReturnCondition === 'baik' ? 'checked' : ''}>Baik</label><label class="inline-flex cursor-pointer items-center gap-2 transition-colors hover:text-primary"><input class="accent-[var(--color-primary)]" type="radio" name="dashboard-return-condition" value="rusak" ${managementReturnCondition === 'rusak' ? 'checked' : ''}>Rusak</label></div></div>
@@ -1035,10 +1041,28 @@ export async function mount(root, ctx = {}) {
     if (action === 'management-cancel-return-form') { managementModal = 'confirm-cancel-return-form'; managementError = ''; refreshDashboard(); return; }
     if (action === 'management-cancel-return-confirmed') { managementModal = null; managementModalRow = null; managementError = ''; refreshDashboard(); return; }
     if (action === 'management-choose-return-photo') { rootElement.querySelector('#dashboard-return-photo')?.click(); return; }
-    if (action === 'management-choose-pickup-photo') { rootElement.querySelector('#dashboard-pickup-photo')?.click(); return; }
+    if (action === 'management-choose-pickup-photo') {
+      const start = String(managementModalRow?.mulai || managementModalRow?.startDate || managementModalRow?.tanggalMulai || '').slice(0, 10);
+      if (start && todayIsoDate() < start) return;
+      rootElement.querySelector('#dashboard-pickup-photo')?.click();
+      return;
+    }
     if (action === 'management-execute-approve-return') {
       try {
-        await updateMockPengembalianStatus(managementModalRow?.idPengembalian || managementModalRow?.id || managementModalRow?.idPeminjaman, STATUS_PEMINJAMAN.DIKEMBALIKAN, { tanggalPengembalian: managementReturnDate, sanksi: managementReturnSanksi, kondisiPengembalian: managementReturnCondition, fotoKondisi: managementReturnPhoto });
+        const jumlahDikembalikan = Number(
+          managementModalRow?.jumlahPinjam ?? managementModalRow?.jumlahUnit ?? managementModalRow?.jumlah ?? 1
+        );
+        await updateMockPengembalianStatus(
+          managementModalRow?.idPengembalian || managementModalRow?.id || managementModalRow?.idPeminjaman,
+          STATUS_PEMINJAMAN.DIKEMBALIKAN,
+          {
+            jumlah: Number.isFinite(jumlahDikembalikan) && jumlahDikembalikan > 0 ? jumlahDikembalikan : 1,
+            tanggalPengembalian: managementReturnDate,
+            sanksi: managementReturnSanksi,
+            kondisiPengembalian: managementReturnCondition,
+            fotoKondisi: managementReturnPhoto,
+          }
+        );
         await reloadData();
         managementModal = 'success-approve-return'; managementError = '';
         refreshDashboard(true);
@@ -1155,6 +1179,10 @@ export async function mount(root, ctx = {}) {
     const isPickupPhoto = event.target.id === 'dashboard-pickup-photo';
     const isReturnPhoto = event.target.id === 'dashboard-return-photo';
     if (!isPickupPhoto && !isReturnPhoto) return;
+    if (isPickupPhoto) {
+      const start = String(managementModalRow?.mulai || managementModalRow?.startDate || managementModalRow?.tanggalMulai || '').slice(0, 10);
+      if (start && todayIsoDate() < start) return;
+    }
     const file = event.target.files?.[0];
     if (!file) return;
     const error = validateFotoFile(file);

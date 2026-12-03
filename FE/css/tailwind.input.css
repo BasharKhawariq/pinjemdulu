@@ -449,3 +449,139 @@ nav[aria-label="Pilihan Kelola"] > a {
     margin-top: 2rem;
   }
 }
+
+/* ==========================================================================
+   Latar animasi halaman login — port vanilla dari komponen WebberUI
+   "Aurora Background" (webberui.com/docs/aurora-background) &
+   "Gradient Mesh" (webberui.com/docs/gradient-mesh).
+   - Drift blob/titik memakai animasi CSS `alternate` (padanan repeatType
+     "mirror" pada Motion) dengan periode berbeda agar tidak pernah sinkron.
+   - Parallax kursor & glow kursor ditangani JS (requestAnimationFrame).
+   - Semua layer `pointer-events-none` + `aria-hidden` sehingga tidak
+     menghalangi interaksi formulir. Saat prefers-reduced-motion, animasi
+     dinetralkan oleh aturan global di atas sehingga tampil sebagai gradasi statis.
+   ========================================================================== */
+
+/* Kontainer latar (panel kiri): warna dasar navy + stacking context sendiri
+   agar blend mesh terkurung, dan memotong blob/glow yang keluar bidang. */
+.pd-login-bg {
+  background-color: var(--pd-login-bg);
+  isolation: isolate;
+  contain: layout paint;
+}
+
+.pd-aurora {
+  opacity: 0.68;
+}
+
+/* Mesh di atas aurora dengan blend "screen" dan opasitas terkendali agar
+   saling melengkapi, bukan saling menutup (tidak keruh). */
+.pd-mesh {
+  opacity: 0.5;
+  mix-blend-mode: screen;
+}
+
+.pd-login-vignette {
+  background: radial-gradient(
+    125% 95% at 68% 30%,
+    rgb(255 255 255 / 0) 32%,
+    rgb(3 7 18 / 0.7) 100%
+  );
+}
+
+.pd-aurora-blob-inner,
+.pd-mesh-x,
+.pd-mesh-y {
+  animation-timing-function: ease-in-out;
+  animation-iteration-count: infinite;
+  animation-direction: alternate;
+}
+
+/* Parallax halus: JS hanya menulis --pd-px/--pd-py pada kontainer latar,
+   tiap blob/titik mengalikannya dengan kedalaman masing-masing. */
+.pd-aurora-blob,
+.pd-mesh-point {
+  transform: translate3d(
+    calc(var(--pd-px, 0) * var(--pd-depth, 0) * 1px),
+    calc(var(--pd-py, 0) * var(--pd-depth, 0) * 1px),
+    0
+  );
+}
+
+.pd-aurora-blob-inner {
+  animation-name: pd-aurora-drift;
+}
+.pd-mesh-x {
+  animation-name: pd-mesh-drift-x;
+}
+.pd-mesh-y {
+  animation-name: pd-mesh-drift-y;
+}
+
+@keyframes pd-aurora-drift {
+  from {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    transform: translate3d(var(--pd-dx, 0px), var(--pd-dy, 0px), 0)
+      scale(var(--pd-ds, 1));
+  }
+}
+
+@keyframes pd-mesh-drift-x {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(var(--pd-dx, 0px), 0, 0);
+  }
+}
+
+@keyframes pd-mesh-drift-y {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(0, var(--pd-dy, 0px), 0);
+  }
+}
+
+/* Grain halus (SVG feTurbulence inline) untuk memecah banding antar-gradasi. */
+.pd-login-grain {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-size: 180px 180px;
+  opacity: 0.06;
+}
+
+/* Glow kursor: dua lapis radial lembut yang mengikuti pointer. Transform &
+   opacity ditulis JS setiap frame (interpolasi halus + efek jejak). */
+.pd-glow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: var(--pd-glow-size, 520px);
+  height: var(--pd-glow-size, 520px);
+  margin-left: calc(var(--pd-glow-size, 520px) / -2);
+  margin-top: calc(var(--pd-glow-size, 520px) / -2);
+  border-radius: 9999px;
+  background: radial-gradient(circle at center, var(--pd-glow) 0%, transparent 62%);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.pd-glow--trail {
+  --pd-glow-size: 640px;
+  background: radial-gradient(circle at center, var(--pd-glow-2) 0%, transparent 70%);
+}
+
+@media (max-width: 767px) {
+  .pd-glow {
+    --pd-glow-size: 380px;
+  }
+}
+
+/* Pita sorotan kontinu untuk rentang tanggal yang dipilih pada RangeCalendar. */
+.pd-cal-range-band {
+  background-color: var(--info);
+  background-color: color-mix(in srgb, var(--primary) 13%, transparent);
+}

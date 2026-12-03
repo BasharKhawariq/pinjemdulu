@@ -81,6 +81,21 @@ test('createRequestPj: 422 bila lampiran tidak valid, 401 bila tanpa pemohon', a
   assert.equal(mockRequestPj.length, sebelum);
 });
 
+test('validateLampiran: mendukung objek File langsung dan objek terbungkus { file }', () => {
+  const mockFile = { name: 'surat_kuasa.pdf', size: 102400 };
+  assert.equal(validateLampiran(mockFile), '');
+  assert.equal(validateLampiran({ file: mockFile }), '');
+  assert.match(validateLampiran({ file: { name: 'surat.exe', size: 1024 } }), /JPG, PNG, atau PDF/);
+});
+
+test('createRequestPj: mendukung lampiran berbasis File maupun { file }', async () => {
+  const mockFile = { name: 'lampiran_pj.pdf', size: 4096 };
+  const baru = await createRequestPj({ lampiran: { file: mockFile } }, maitri);
+  assert.equal(baru.lampiran.nama, 'lampiran_pj.pdf');
+  assert.equal(baru.lampiran.ukuran, 4096);
+  mockRequestPj.shift();
+});
+
 test('route-guard: #/pengajuan-pj dirender untuk pengguna login, login bila belum', () => {
   assert.deepEqual(resolveRoute({ hash: '#/pengajuan-pj', user: maitri }), { type: 'render', route: 'pengajuan-pj' });
   assert.deepEqual(resolveRoute({ hash: '#/pengajuan-pj', user: null }), { type: 'redirect', to: '#/login' });

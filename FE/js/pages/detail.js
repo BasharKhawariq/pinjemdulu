@@ -7,6 +7,7 @@ import { html, raw, escapeHtml } from '../ui/html.js';
 import { buttonClass, badgeClass, cardClass, skeletonClass, alertClass } from '../ui/classes.js';
 import { renderIcon } from '../ui/icons.js';
 import { getInventarisById, getPeminjamanAktif } from '../services/inventaris.js';
+import { getSystemToday } from '../services/peminjaman.js';
 import { getDetailViewModel } from '../lib/detail-inventaris.js';
 import { plainTextToHtml } from '../lib/deskripsi.js';
 import { CATALOG_QUERY_KEY, buildKatalogUrl } from '../lib/catalog-nav.js';
@@ -225,6 +226,27 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
       >
         ${renderIcon('Ban', 'mr-2 h-4 w-4')}
         <span>Stok Tidak Tersedia</span>
+      </button>
+    `;
+  } else if (vm.ajukanStatus.code === 'STOK_TERLAMBAT') {
+    alertBox = html`
+      <div role="alert" class="flex items-start gap-3 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-rose-900 mb-5">
+        <span class="mt-0.5 shrink-0 text-rose-600">${renderIcon('AlertTriangle', 'h-5 w-5')}</span>
+        <div class="text-xs leading-relaxed sm:text-sm">
+          <p class="font-semibold">Stok Terlambat Dikembalikan</p>
+          <p class="mt-0.5 opacity-90">${vm.ajukanStatus.alasan}</p>
+        </div>
+      </div>
+    `;
+    buttonMarkup = html`
+      <button
+        type="button"
+        disabled
+        aria-disabled="true"
+        class="${buttonClass({ size: 'lg' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
+      >
+        ${renderIcon('Clock', 'mr-2 h-4 w-4')}
+        <span>Stok Belum Dikembalikan</span>
       </button>
     `;
   } else {
@@ -449,7 +471,7 @@ export async function mount(root, ctx = {}) {
 
       if (isCancelled) return;
 
-      const vm = getDetailViewModel(inv, jadwalList, ctx.user);
+      const vm = getDetailViewModel(inv, jadwalList, ctx.user, getSystemToday());
       container.innerHTML = renderDetailContent(vm, hrefKatalog).toString();
     } catch (err) {
       if (isCancelled) return;

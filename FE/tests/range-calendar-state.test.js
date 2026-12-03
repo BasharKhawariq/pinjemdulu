@@ -70,10 +70,10 @@ test('pilih-tanggal mengelola rentang mulai dan selesai', () => {
   assert.equal(step3.state.mulai, '2026-10-05');
   assert.equal(step3.state.selesai, null);
 
-  // Pilih sebelum mulai -> reset mulai
+  // Pilih sebelum mulai -> otomatis jadikan tanggal kedua sebagai mulai dan tanggal pertama sebagai selesai
   const step4 = reduceCalendarAction(step3.state, { type: 'pilih-tanggal', payload: '2026-10-04' }, ctx);
   assert.equal(step4.state.mulai, '2026-10-04');
-  assert.equal(step4.state.selesai, null);
+  assert.equal(step4.state.selesai, '2026-10-05');
 });
 
 test('reset-pilihan mengosongkan rentang', () => {

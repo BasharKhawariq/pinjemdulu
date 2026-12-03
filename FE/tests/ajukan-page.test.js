@@ -44,3 +44,20 @@ test('getMaxJumlah menghitung sisa kuota jika tanggal dipilih', () => {
   // Rentang 10-12 bertabrakan dengan booking (3 unit). Sisa 5-3 = 2.
   assert.equal(getMaxJumlah('2026-10-10', '2026-10-12', ctx), 2);
 });
+
+test('getAjukanGate & getMaxJumlah membatasi peminjaman saat stok berstatus terlambat (total 1 maupun > 1)', () => {
+  const user = { role: ROLES.PEMINJAM, idOrganisasi: 'oki-2' };
+  const overdueBookings = [
+    { startDate: '2026-11-22', endDate: '2026-11-23', jumlahPinjam: 1, status: 'sedang_dipinjam' },
+  ];
+
+  // Stok 1, 1 unit terlambat -> gate memblokir pengajuan baru
+  const gate1 = getAjukanGate(user, { idOrganisasi: 'oki-1', kondisi: 'baik', totalBarang: 1 }, overdueBookings, '2026-12-02');
+  assert.equal(gate1.canAjukan, false);
+  assert.match(gate1.reason, /terlambat/i);
+
+  // Stok 3, 1 unit terlambat -> boleh pinjam, tetapi maxJumlah tanpa tanggal turun jadi 2
+  const gate3 = getAjukanGate(user, { idOrganisasi: 'oki-1', kondisi: 'baik', totalBarang: 3 }, overdueBookings, '2026-12-02');
+  assert.equal(gate3.canAjukan, true);
+  assert.equal(getMaxJumlah(null, null, { totalBarang: 3, bookings: overdueBookings, today: '2026-12-02' }), 2);
+});

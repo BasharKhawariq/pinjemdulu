@@ -67,12 +67,14 @@ function initApp() {
 
     const hasReplacementDialog = (dialog) => {
       const titleId = dialog.getAttribute('aria-labelledby');
-      if (!titleId) return false;
       return [...document.querySelectorAll('[role="dialog"], dialog[open]')].some(
-        (candidate) =>
-          candidate !== dialog &&
-          !candidate.closest('[data-modal-exit-clone]') &&
-          candidate.getAttribute('aria-labelledby') === titleId
+        (candidate) => {
+          if (candidate === dialog || candidate.closest('[data-modal-exit-clone]')) {
+            return false;
+          }
+          if (candidate.matches('dialog[open]')) return true;
+          return Boolean(titleId && candidate.getAttribute('aria-labelledby') === titleId);
+        }
       );
     };
 

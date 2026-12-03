@@ -11,6 +11,7 @@ import { isMockEnabled } from '../services/client.js';
 import { mockUsers } from '../data/users.js';
 import { login as setSession } from '../state/session.js';
 import { navigate } from '../router.js';
+import { getDefaultRouteForUser } from '../lib/route-guard.js';
 import { renderModal as renderModalComponent } from '../ui/modal.js';
 import { renderOrganisasiLogo } from '../ui/organisasi-badge.js';
 
@@ -21,6 +22,19 @@ let forgotModal = null;
 let forgotError = '';
 let pendingForgotNim = '';
 let pendingForgotWhatsapp = '';
+
+/**
+ * Panel kiri: biru tua polos (tampilan latar animasi di-hold sementara).
+ * Hidden di layar < md.
+ * @returns {import('../ui/html.js').SafeHtml}
+ */
+function renderLoginAside() {
+  return html`
+    <aside aria-hidden="true" class="hidden w-1/2 shrink-0 md:flex md:items-stretch lg:w-[48%]">
+      <div class="flex h-full w-full flex-col bg-primary"></div>
+    </aside>
+  `;
+}
 
 function renderForgotPasswordPage() {
   let modal = '';
@@ -73,9 +87,7 @@ function renderForgotPasswordPage() {
   return html`
     <main class="min-h-[100dvh] w-full overflow-x-hidden bg-white text-zinc-900">
       <div class="flex min-h-[100dvh] w-full">
-        <aside aria-hidden="true" class="hidden w-1/2 shrink-0 md:flex md:items-stretch lg:w-[48%]">
-          <div class="flex h-full w-full flex-col bg-primary"></div>
-        </aside>
+        ${renderLoginAside()}
         <section class="pd-login-section flex min-h-[100dvh] w-full flex-1 flex-col items-center justify-start px-5 py-10 sm:px-8 md:w-1/2 md:px-12 md:py-14 lg:w-[52%] lg:px-20 lg:py-20 xl:px-28">
           <div class="flex w-full max-w-xl flex-1 flex-col">
             <div aria-label="Logo PinjemDulu" class="pd-login-brand mb-10 inline-flex items-center gap-3 self-start">
@@ -137,11 +149,9 @@ export function render(ctx = {}) {
     <main class="min-h-[100dvh] w-full overflow-x-hidden bg-white text-zinc-900">
       <div class="flex min-h-[100dvh] w-full">
         <!-- Panel kiri: BIRU TUA POLOS. Hidden di layar < md -->
-        <aside aria-hidden="true" class="hidden w-1/2 shrink-0 md:flex md:items-stretch lg:w-[48%]">
-          <div class="flex h-full w-full flex-col bg-primary"></div>
-        </aside>
+        ${renderLoginAside()}
 
-        <!-- Panel kanan: form login + logo + quick login + copyright -->
+        <!-- Panel kanan: form login (tampilan asli) + logo + copyright -->
         <section class="pd-login-section flex min-h-[100dvh] w-full flex-1 flex-col items-center justify-start px-5 py-10 sm:px-8 md:w-1/2 md:px-12 md:py-14 lg:w-[52%] lg:px-20 lg:py-20 xl:px-28">
           <div class="flex w-full max-w-xl flex-1 flex-col">
             <!-- Logo Brand -->
@@ -491,7 +501,7 @@ export function mount(root) {
       const res = await login({ nim, email, password, captchaId, captchaAnswer });
       if (res?.user) {
         setSession(res.user);
-        navigate('#/inventaris');
+        navigate(getDefaultRouteForUser(res.user));
       }
     } catch (err) {
       const statusCode = err?.statusCode || 0;

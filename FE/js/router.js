@@ -86,8 +86,30 @@ export function navigate(targetPath, replace = false) {
 }
 
 let currentPageModule = null;
+let currentUnmountFn = null;
 let lastHashSeen = '';
 const KELOLA_INVENTARIS_TAB_KEY = 'pinjemdulu:last-kelola-inventaris-tab';
+
+function unmountCurrentPage(appRoot) {
+  if (typeof currentUnmountFn === 'function') {
+    try {
+      currentUnmountFn();
+    } catch {
+      /* abaikan */
+    }
+    currentUnmountFn = null;
+  }
+
+  if (currentPageModule && typeof currentPageModule.unmount === 'function') {
+    try {
+      currentPageModule.unmount(appRoot);
+    } catch {
+      /* abaikan */
+    }
+  }
+
+  currentPageModule = null;
+}
 
 /**
  * Tangani perubahan rute saat ini dengan Route Guard.
@@ -124,6 +146,7 @@ export async function handleRouteChange(appRoot, ctx = {}, onRouteResolved = nul
 
   const resolution = resolveRoute({ hash: currentHash, user });
   if (resolution.type === 'redirect') {
+    unmountCurrentPage(appRoot);
     navigate(resolution.to, true);
     return;
   }
@@ -131,13 +154,7 @@ export async function handleRouteChange(appRoot, ctx = {}, onRouteResolved = nul
   const routeName = resolution.route;
   const targetModule = MODULES[routeName] || NotFoundPage;
 
-  if (currentPageModule && typeof currentPageModule.unmount === 'function') {
-    try {
-      currentPageModule.unmount(appRoot);
-    } catch {
-      /* abaikan */
-    }
-  }
+  unmountCurrentPage(appRoot);
 
   currentPageModule = targetModule;
 
@@ -156,7 +173,10 @@ export async function handleRouteChange(appRoot, ctx = {}, onRouteResolved = nul
   }
 
   if (typeof targetModule.mount === 'function') {
-    await targetModule.mount(appRoot, pageCtx);
+    const maybeUnmount = await targetModule.mount(appRoot, pageCtx);
+    if (currentPageModule === targetModule && typeof maybeUnmount === 'function') {
+      currentUnmountFn = maybeUnmount;
+    }
   }
 
   if (onRouteResolved) {

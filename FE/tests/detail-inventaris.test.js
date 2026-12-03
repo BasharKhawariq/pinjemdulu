@@ -140,3 +140,63 @@ test('detail-inventaris: filterAndSortJadwal hanya menyertakan status menahan da
   assert.equal('namaPeminjam' in hasil[1], false);
   assert.equal('nim' in hasil[1], false);
 });
+
+test('filterAndSortJadwal: mendukung dan menormalisasi status PascalCase dari API (Disetujui, Dipinjam)', () => {
+  const hasil = filterAndSortJadwal([
+    {
+      idPeminjaman: 101,
+      startDate: '2026-12-10',
+      endDate: '2026-12-12',
+      status: 'Disetujui',
+      jumlahPinjam: 1,
+      keperluan: 'Pelatihan',
+    },
+    {
+      idPeminjaman: 102,
+      startDate: '2026-12-20',
+      endDate: '2026-12-21',
+      status: 'Dipinjam',
+      jumlahPinjam: 1,
+      keperluan: 'Lomba',
+    },
+    {
+      idPeminjaman: 103,
+      startDate: '2026-12-25',
+      endDate: '2026-12-26',
+      status: 'Ditolak',
+      jumlahPinjam: 1,
+    },
+  ]);
+
+  assert.equal(hasil.length, 2);
+  assert.equal(hasil[0].status, STATUS_PEMINJAMAN.DISETUJUI);
+  assert.equal(hasil[1].status, STATUS_PEMINJAMAN.DIPINJAM);
+});
+
+test('detail-inventaris: memetakan okiPeminjam, mempromosikan status Dipinjam lewat jatuh tempo menjadi Terlambat, dan membatasi pengajuan saat semua unit terlambat', () => {
+  const jadwal = [
+    {
+      idPeminjaman: 201,
+      startDate: '2026-11-22',
+      endDate: '2026-11-23',
+      status: 'Dipinjam',
+      jumlahPinjam: 1,
+      keperluan: 'Rapat Rutin',
+      okiPeminjam: 'PP',
+    },
+  ];
+
+  const user = { role: ROLES.PEMINJAM, idOrganisasi: 'oki-hmti' };
+
+  // Kasus totalBarang = 1 (semua unit terlambat)
+  const vm1 = getDetailViewModel({ ...mockInvBaik, totalBarang: 1, sisaHariIni: 0 }, jadwal, user, '2026-12-02');
+  assert.equal(vm1.jadwal[0].status, STATUS_PEMINJAMAN.TERLAMBAT);
+  assert.equal(vm1.jadwal[0].namaOrganisasi, 'PP');
+  assert.equal(vm1.ajukanStatus.enabled, false);
+  assert.equal(vm1.ajukanStatus.code, 'STOK_TERLAMBAT');
+
+  // Kasus totalBarang = 3 (masih ada 2 unit tersedia)
+  const vm3 = getDetailViewModel({ ...mockInvBaik, totalBarang: 3, sisaHariIni: 2 }, jadwal, user, '2026-12-02');
+  assert.equal(vm3.jadwal[0].status, STATUS_PEMINJAMAN.TERLAMBAT);
+  assert.equal(vm3.ajukanStatus.enabled, true);
+});

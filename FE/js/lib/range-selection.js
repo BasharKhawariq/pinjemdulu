@@ -37,18 +37,49 @@ export function reduceRangeSelection(current, clickedISO, ctx) {
   if (!isoToDate(clickedISO)) return result(state, false, 'Tanggal tidak valid');
 
   const phase = getPhase(state);
-  if (phase === 'start' || phase === 'done') {
+  if (phase === 'start') {
     if (!isStartValid(clickedISO, ctx)) {
       return result(state, false, 'Tanggal tidak tersedia untuk mulai peminjaman');
     }
     return result({ start: clickedISO, end: null }, true);
   }
 
-  if (isEndValid(clickedISO, state.start, ctx)) {
+  if (phase === 'done') {
+    if (clickedISO < state.start) {
+      if (!isStartValid(clickedISO, ctx)) {
+        return result(state, false, 'Tanggal tidak tersedia untuk mulai peminjaman');
+      }
+      const reverseCtx = { ...ctx, maxEndDate: undefined };
+      if (isEndValid(state.end, clickedISO, reverseCtx)) {
+        return result({ start: clickedISO, end: state.end }, true);
+      }
+      return result({ start: clickedISO, end: null }, true);
+    }
+
+    if (state.start < state.end && clickedISO >= state.start && clickedISO < state.end) {
+      if (isEndValid(clickedISO, state.start, { ...ctx, maxEndDate: undefined })) {
+        return result({ start: state.start, end: clickedISO }, true);
+      }
+    }
+
+    if (!isStartValid(clickedISO, ctx)) {
+      return result(state, false, 'Tanggal tidak tersedia untuk mulai peminjaman');
+    }
+    return result({ start: clickedISO, end: null }, true);
+  }
+
+  if (clickedISO >= state.start && isEndValid(clickedISO, state.start, ctx)) {
     return result({ start: state.start, end: clickedISO }, true);
   }
 
   if (clickedISO < state.start && isStartValid(clickedISO, ctx)) {
+    const reverseCtx = {
+      ...ctx,
+      maxEndDate: undefined,
+    };
+    if (isEndValid(state.start, clickedISO, reverseCtx)) {
+      return result({ start: clickedISO, end: state.start }, true);
+    }
     return result({ start: clickedISO, end: null }, true);
   }
 

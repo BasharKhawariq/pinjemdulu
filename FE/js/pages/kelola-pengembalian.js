@@ -37,6 +37,8 @@ let pointerOutHandler = null;
 let tooltipScrollHandler = null;
 let toastMessage = '';
 let toastType = 'success';
+let toastTimeout = null;
+let isSubmittingReject = false;
 let lateTooltipVisible = false;
 let lateTooltipHovered = false;
 let lateTooltipClickTimeout = null;
@@ -383,7 +385,7 @@ function renderFormPengembalianPage() {
         </div>
         <div class="space-y-1.5">
           <label class="block text-sm font-medium text-slate-700">Jumlah Unit</label>
-          <input type="text" readonly value="${escapeHtml(row.jumlahPinjam ?? row.jumlahUnit ?? 1)}" class="${readonlyClass}">
+          <input type="text" readonly value="${escapeHtml(row.jumlahPinjam ?? row.jumlahUnit ?? row.jumlah ?? 1)}" class="${readonlyClass}">
         </div>
         <div class="space-y-1.5">
           <label for="form-tanggal-pengembalian" class="block text-sm font-medium text-slate-700">Tanggal Pengembalian</label>
@@ -566,30 +568,7 @@ function renderModal() {
     });
   }
 
-  // 7. Dialog Tolak Pengajuan Pengembalian? (Global Modal)
-  if (activeDialog === 'confirm-reject') {
-    return renderGlobalModal({
-      variant: 'reject',
-      title: 'Tolak pengajuan pengembalian?',
-      description: 'Periksa kembali data pengajuan yang akan anda tolak',
-      actions: [
-        {
-          label: 'Kembali',
-          action: 'back-to-form-reject',
-          variant: 'outline',
-          className: 'w-1/2 rounded-xl button-hover-soft-neutral',
-        },
-        {
-          label: 'Tolak',
-          action: 'execute-reject',
-          variant: 'default',
-          className: 'w-1/2 rounded-xl bg-rose-600 text-white button-hover-soft-red',
-        },
-      ],
-    });
-  }
-
-  // 8. Popup Alasan Penolakan — disamakan dengan popup Permohonan Ditolak pada List Pengajuan PJ.
+  // 7. Popup Alasan Penolakan — isi alasan terlebih dahulu lalu lanjut konfirmasi penolakan.
   if (activeDialog === 'form-reject') {
     const showError = rejectionValidationCount > 0;
     return `<div class="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/40 backdrop-blur-sm p-4" data-modal-backdrop>
@@ -606,6 +585,31 @@ function renderModal() {
         </div>
       </section>
     </div>`;
+  }
+
+  // 8. Dialog Konfirmasi Penolakan Pengembalian (muncul setelah mengisi alasan)
+  if (activeDialog === 'confirm-reject') {
+    return renderGlobalModal({
+      variant: 'reject',
+      title: 'Tolak pengajuan pengembalian?',
+      description: 'Periksa kembali data pengajuan yang akan anda tolak',
+      actions: [
+        {
+          label: 'Kembali',
+          action: 'back-to-form-reject',
+          variant: 'outline',
+          className: 'w-1/2 rounded-xl button-hover-soft-neutral',
+          disabled: isSubmittingReject,
+        },
+        {
+          label: isSubmittingReject ? 'Mengirim...' : 'Tolak',
+          action: 'execute-reject',
+          variant: 'default',
+          className: 'w-1/2 rounded-xl bg-rose-600 text-white button-hover-soft-red',
+          disabled: isSubmittingReject,
+        },
+      ],
+    });
   }
 
   // 9. Dialog Pengembalian Berhasil Ditolak! (Global Modal)
@@ -669,7 +673,7 @@ function renderContent() {
           })}
         </div>
       </div>
-      ${toastMessage ? `<div role="status" class="mb-3 rounded-lg px-4 py-2 text-sm ${toastType === 'error' ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'}">${escapeHtml(toastMessage)}</div>` : ''}
+      ${toastMessage ? `<div id="toast-pengembalian" role="status" class="mb-3 rounded-lg px-4 py-2 text-sm ${toastType === 'error' ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-700'}">${escapeHtml(toastMessage)}</div>` : ''}
       <div class="space-y-4">
       <!-- Daftar Kartu (mobile < md) -->
       <div class="space-y-3 md:hidden" data-card-list>
@@ -763,6 +767,28 @@ function renderContent() {
   </dialog>`;
 }
 
+function clearToast({ removeDom = true } = {}) {
+  if (toastTimeout) {
+    clearTimeout(toastTimeout);
+    toastTimeout = null;
+  }
+  toastMessage = '';
+  if (removeDom && rootElement) {
+    rootElement.querySelector('#toast-pengembalian')?.remove?.();
+  }
+}
+
+function showToast(type, message, durationMs = 3000) {
+  clearToast({ removeDom: false });
+  toastType = type;
+  toastMessage = message;
+  if (durationMs > 0) {
+    toastTimeout = setTimeout(() => {
+      clearToast({ removeDom: true });
+    }, durationMs);
+  }
+}
+
 function refresh() { if (rootElement) rootElement.innerHTML = renderContent(); }
 export function render() { return renderContent(); }
 
@@ -770,7 +796,8 @@ export async function mount(root) {
   rootElement = root;
   searchTerm = '';
   currentPage = 1;
-  toastMessage = '';
+  clearToast({ removeDom: false });
+  isSubmittingReject = false;
   lateTooltipVisible = false;
   modalRow = null;
   activeDialog = null;
@@ -801,6 +828,7 @@ export async function mount(root) {
     const button = event.target.closest('[data-action]');
     if (!button) {
       if (event.target.closest('[data-modal-backdrop]') && event.target === event.target.closest('[data-modal-backdrop]')) {
+        if (isSubmittingReject) return;
         modalRow = null;
         activeDialog = null;
         refresh();
@@ -816,6 +844,7 @@ export async function mount(root) {
     const id = button.dataset.id;
 
     if (action === 'close-modal') {
+      if (isSubmittingReject) return;
       hideLateTooltip();
       modalRow = null;
       activeDialog = null;
@@ -970,10 +999,14 @@ export async function mount(root) {
 
     if (action === 'execute-approve') {
       try {
+        const jumlahDikembalikan = Number(
+          modalRow?.jumlahPinjam ?? modalRow?.jumlahUnit ?? modalRow?.jumlah ?? 1
+        );
         await updateMockPengembalianStatus(
           modalRow.idPengembalian || modalRow.id || modalRow.idPeminjaman,
           STATUS_PEMINJAMAN.DIKEMBALIKAN,
           {
+            jumlah: Number.isFinite(jumlahDikembalikan) && jumlahDikembalikan > 0 ? jumlahDikembalikan : 1,
             tanggalPengembalian: formData.tanggalPengembalian,
             sanksi: formData.sanksi,
             kondisiPengembalian: formData.kondisiPengembalian,
@@ -983,8 +1016,7 @@ export async function mount(root) {
         rows = await loadRows();
         activeDialog = 'success-approve';
       } catch (error) {
-        toastType = 'error';
-        toastMessage = error?.message || 'Gagal menyetujui pengembalian.';
+        showToast('error', error?.message || 'Gagal menyetujui pengembalian.');
         modalRow = null;
         activeDialog = null;
       }
@@ -992,54 +1024,63 @@ export async function mount(root) {
       return;
     }
 
-    // Alur Penolakan (Rejection)
-    if (action === 'late' || action === 'reject') {
-      modalRow = rows.find((row) => String(row.id || row.idPeminjaman) === String(id)) || null;
+    // Alur Penolakan (Rejection): buka form Alasan Penolakan -> konfirmasi penolakan -> eksekusi.
+    if (action === 'late' || action === 'reject' || action === 'open-form-reject') {
+      modalRow = id
+        ? rows.find((row) => String(row.id || row.idPeminjaman) === String(id)) || modalRow
+        : modalRow;
       formData.alasanPenolakan = '';
       rejectionValidationCount = 0;
-      activeDialog = 'confirm-reject';
-      refresh();
-      return;
-    }
-
-    if (action === 'open-form-reject') {
-      formData.alasanPenolakan = '';
-      rejectionValidationCount = 0;
+      isSubmittingReject = false;
+      clearToast();
       activeDialog = 'form-reject';
       refresh();
       return;
     }
 
     if (action === 'prompt-confirm-reject') {
-      const alasan = rootElement.querySelector('#form-alasan-penolakan')?.value || '';
-      formData.alasanPenolakan = alasan.trim();
+      const alasan = rootElement.querySelector('#form-alasan-penolakan')?.value ?? formData.alasanPenolakan ?? '';
+      formData.alasanPenolakan = String(alasan).trim();
       if (!formData.alasanPenolakan) {
         rejectionValidationCount += 1;
+        activeDialog = 'form-reject';
         refresh();
         return;
       }
       rejectionValidationCount = 0;
+      clearToast();
       activeDialog = 'confirm-reject';
       refresh();
       return;
     }
 
     if (action === 'back-to-form-reject') {
+      if (isSubmittingReject) return;
       activeDialog = 'form-reject';
       refresh();
       return;
     }
 
     if (action === 'execute-reject') {
-      const alasan = rootElement.querySelector('#form-alasan-penolakan')?.value || formData.alasanPenolakan || '';
-      formData.alasanPenolakan = alasan.trim();
+      if (isSubmittingReject) return;
+      const alasan = rootElement.querySelector('#form-alasan-penolakan')?.value ?? formData.alasanPenolakan ?? '';
+      formData.alasanPenolakan = String(alasan).trim();
       if (!formData.alasanPenolakan) {
+        rejectionValidationCount += 1;
         activeDialog = 'form-reject';
-        toastType = 'error';
-        toastMessage = 'Alasan penolakan wajib diisi.';
         refresh();
         return;
       }
+      rejectionValidationCount = 0;
+      clearToast();
+      isSubmittingReject = true;
+      const submitBtn = rootElement.querySelector('[data-action="execute-reject"]');
+      const backBtn = rootElement.querySelector('[data-action="back-to-form-reject"]');
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Mengirim...';
+      }
+      if (backBtn) backBtn.disabled = true;
       try {
         await updateMockPengembalianStatus(
           modalRow.idPengembalian || modalRow.id || modalRow.idPeminjaman,
@@ -1051,10 +1092,11 @@ export async function mount(root) {
         rows = await loadRows();
         activeDialog = 'success-reject';
       } catch (error) {
-        toastType = 'error';
-        toastMessage = error?.message || 'Gagal menolak pengembalian.';
+        showToast('error', error?.message || 'Gagal menolak pengembalian.');
         modalRow = null;
         activeDialog = null;
+      } finally {
+        isSubmittingReject = false;
       }
       refresh();
       return;
@@ -1201,6 +1243,8 @@ export function unmount() {
   rows = [];
   modalRow = null;
   activeDialog = null;
+  isSubmittingReject = false;
+  clearToast({ removeDom: false });
   lateTooltipVisible = false;
   lateTooltipHovered = false;
   if (lateTooltipClickTimeout) {

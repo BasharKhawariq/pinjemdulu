@@ -506,9 +506,8 @@ export async function mount(root, ctx = {}) {
 
   onChangeHandler = (event) => {
     if (!event.target.matches('[data-file-input]') || dialog?.type !== 'form') return;
-    const picked = event.target.files?.[0];
-    const file = picked ? { name: picked.name, size: picked.size } : null;
-    goToForm(file, file ? validateLampiran(file) : '');
+    const picked = event.target.files?.[0] || null;
+    goToForm(picked, picked ? validateLampiran(picked) : '');
   };
 
   onKeydownHandler = (event) => {

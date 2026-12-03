@@ -64,18 +64,24 @@ function getNaiveBookingRanges(b, todayISO) {
   const startDay = parseISOToDay(b.startDate || b.mulai);
   let endDay = parseISOToDay(b.endDate || b.selesai);
   const todayDay = parseISOToDay(todayISO);
-  const isTerlambat = b.status === STATUS_PEMINJAMAN.TERLAMBAT || b.status === 'terlambat';
+  const isTerlambat =
+    b.status === STATUS_PEMINJAMAN.TERLAMBAT ||
+    b.status === 'terlambat' ||
+    ((b.status === STATUS_PEMINJAMAN.DIPINJAM ||
+      b.status === STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN) &&
+      endDay < todayDay);
 
-  if (isTerlambat && endDay < todayDay) {
-    endDay = todayDay;
+  const openEndedDay = parseISOToDay('9999-12-31');
+  if (isTerlambat) {
+    endDay = openEndedDay;
   }
 
   let bufStartDay = b.bufferStartDate ? parseISOToDay(b.bufferStartDate) : startDay - 1;
-  let bufEndDay = b.bufferEndDate ? parseISOToDay(b.bufferEndDate) : endDay + 1;
-
-  if (isTerlambat && bufEndDay < todayDay + 1) {
-    bufEndDay = todayDay + 1;
-  }
+  let bufEndDay = isTerlambat
+    ? openEndedDay
+    : b.bufferEndDate
+      ? parseISOToDay(b.bufferEndDate)
+      : endDay + 1;
 
   return { startDay, endDay, bufStartDay, bufEndDay };
 }
@@ -421,7 +427,7 @@ test('skenario sintetis 2: booking bersebelahan (end + 1 bertemu start - 1) berb
   assert.equal(canStartOn(bookings, 2, 1, '2026-10-06', today), true);
 });
 
-test('skenario sintetis 3: booking terlambat memperpanjang hari pakai sampai today dan buffer today + 1', () => {
+test('skenario sintetis 3: booking terlambat menahan kuota untuk semua tanggal mendatang hingga dikembalikan', () => {
   const today = '2026-10-09';
   // Booking seharusnya selesai 10-05, tetapi status terlambat
   const bookings = [
@@ -433,12 +439,14 @@ test('skenario sintetis 3: booking terlambat memperpanjang hari pakai sampai tod
     },
   ];
 
-  // Hari pakai diperpanjang sampai 10-09, hari pengecekan menjadi 10-10
-  // Peminjam baru paling awal mulai 10-11 (H+2)
-  assert.equal(canStartOn(bookings, 1, 1, '2026-10-11', today), true);
+  // Untuk stok = 1, peminjam baru tidak bisa mulai di 10-11 (H+2) karena 1 unit masih dibawa
+  assert.equal(canStartOn(bookings, 1, 1, '2026-10-11', today), false);
+  // Untuk stok = 2, sisa 1 unit masih tersedia untuk dipinjam
+  assert.equal(canStartOn(bookings, 2, 1, '2026-10-11', today), true);
 
-  // Pada 10-10, buffer check dari terlambat menahan 1 unit
+  // Pada 10-10 & 10-20, booking terlambat tetap menahan 1 unit
   assert.equal(naiveTerpakai(parseISOToDay('2026-10-10'), bookings, today), 1);
+  assert.equal(naiveTerpakai(parseISOToDay('2026-10-20'), bookings, today), 1);
 });
 
 test('skenario sintetis 4: booking menunggu_pengembalian tetap menahan kuota sampai bufferEndDate', () => {

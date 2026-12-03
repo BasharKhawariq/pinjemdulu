@@ -137,9 +137,15 @@ export async function getRequestPjDetail(id) {
  */
 export async function createRequestPj({ lampiran, lampiranFile } = {}, sesi = getCurrentUser()) {
   if (!isMockEnabled()) {
-    const file = lampiran?.file || lampiranFile || lampiran;
+    const file = (typeof Blob !== 'undefined' && lampiran instanceof Blob)
+      ? lampiran
+      : (lampiran?.file || lampiranFile || lampiran);
     const formData = new FormData();
-    formData.append('lampiran', file);
+    if (typeof Blob !== 'undefined' && file instanceof Blob && file.name) {
+      formData.append('lampiran', file, file.name);
+    } else {
+      formData.append('lampiran', file);
+    }
     return await apiFetch('/api/pengajuan-pj', {
       method: 'POST',
       body: formData,
@@ -164,7 +170,10 @@ export async function createRequestPj({ lampiran, lampiranFile } = {}, sesi = ge
     tanggalPengajuan: new Date().toISOString().slice(0, 19),
     status: STATUS_REQUEST_PJ.MENUNGGU,
     alasan: '',
-    lampiran: { nama: lampiran.name, ukuran: lampiran.size },
+    lampiran: {
+      nama: lampiran?.name || lampiran?.nama || lampiran?.file?.name || 'lampiran',
+      ukuran: lampiran?.size || lampiran?.ukuran || lampiran?.file?.size || 0,
+    },
   };
   mockRequestPj.unshift(baru);
   try { store.save('data:request-pj', mockRequestPj); } catch (error) {

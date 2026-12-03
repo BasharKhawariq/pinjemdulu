@@ -30,6 +30,7 @@ const PAGE_SIZE = 5;
 let rootElement = null;
 let onClickHandler = null;
 let onInputHandler = null;
+let onKeyDownHandler = null;
 let actionDialog = null;
 
 function dateLabel(value) {
@@ -215,25 +216,52 @@ function renderDetail(row) {
   </div>`;
 }
 
-function renderActionDialog() {
-  if (!actionDialog) return '';
-  if (actionDialog.type === 'success') {
-    return renderGlobalModal({
-      variant: 'success',
-      title: 'Pengembalian Berhasil Dikirim Kembali!',
-      description: 'Anda telah berhasil mengirimkan kembali pengajuan pengembalian.',
-      primaryAction: { label: 'Kembali', action: 'close-return-dialog', className: 'w-full rounded-xl bg-primary text-white button-hover-soft-neutral' },
-    });
-  }
-  return renderGlobalModal({
+function renderActionDialogs() {
+  return `${renderGlobalModal({
+    asDialog: true,
+    id: 'dialog-pengembalian-konfirmasi',
+    titleId: 'dialog-pengembalian-konfirmasi-title',
     variant: 'send',
     title: 'Ajukan Kembali Pengembalian?',
     description: 'Periksa kembali data pengajuan yang akan anda kirim',
+    content: '<p role="alert" data-return-error class="hidden mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700"></p>',
     actions: [
       { label: 'Kembali', action: 'close-return-dialog', variant: 'outline', className: 'w-1/2 rounded-xl button-hover-soft-neutral' },
       { label: 'Kirim', action: 'submit-return-again', variant: 'default', className: 'w-1/2 rounded-xl bg-primary text-white button-hover-soft-primary' },
     ],
-  });
+  })}${renderGlobalModal({
+    asDialog: true,
+    id: 'dialog-pengembalian-sukses',
+    titleId: 'dialog-pengembalian-sukses-title',
+    variant: 'success',
+    title: 'Pengembalian Berhasil Dikirim Kembali!',
+    description: 'Anda telah berhasil mengirimkan kembali pengajuan pengembalian.',
+    actions: [
+      { label: 'Kembali', action: 'close-return-dialog', variant: 'default', className: 'w-full rounded-xl bg-primary text-white button-hover-soft-neutral' },
+    ],
+  })}`;
+}
+
+function syncReturnConfirmDialogUi(submitting, errorMessage = '') {
+  const dialogConfirm = rootElement?.querySelector('#dialog-pengembalian-konfirmasi');
+  if (!dialogConfirm) return;
+  const closeBtn = dialogConfirm.querySelector('[data-action="close-return-dialog"]');
+  const submitBtn = dialogConfirm.querySelector('[data-action="submit-return-again"]');
+  const errorEl = dialogConfirm.querySelector('[data-return-error]');
+  if (closeBtn) closeBtn.disabled = submitting;
+  if (submitBtn) {
+    submitBtn.disabled = submitting;
+    submitBtn.textContent = submitting ? 'Mengirim...' : 'Kirim';
+  }
+  if (errorEl) {
+    if (errorMessage) {
+      errorEl.textContent = errorMessage;
+      errorEl.classList?.remove?.('hidden');
+    } else {
+      errorEl.textContent = '';
+      errorEl.classList?.add?.('hidden');
+    }
+  }
 }
 
 function refreshTable() {
@@ -247,10 +275,6 @@ function refreshTable() {
   if (tabs) tabs.innerHTML = renderTabs();
   const title = rootElement?.querySelector('[data-list-title]');
   if (title) title.textContent = `List Barang ${TABS.find((tab) => tab.key === activeTab)?.label || 'Pengembalian'}`;
-}
-
-function refreshPage() {
-  if (rootElement) rootElement.innerHTML = render();
 }
 
 export function render() {
@@ -287,11 +311,13 @@ export function render() {
       </div>
       <div data-pagination>${renderPagination()}</div>
     </div>
-    <div data-detail-modal></div>${renderActionDialog()}
-  </section>`;
+  </section>
+  <div data-detail-modal></div>
+  <div data-action-dialog>${renderActionDialogs()}</div>`;
 }
 
 export async function mount(root, ctx = {}) {
+  if (rootElement) unmount(rootElement);
   rootElement = root;
   activeTab = 'menunggu';
   searchTerm = '';
@@ -366,19 +392,38 @@ export async function mount(root, ctx = {}) {
     }
     const returnAgain = event.target.closest('[data-return-again]');
     if (returnAgain) {
-      actionDialog = { type: 'confirm', id: returnAgain.dataset.returnAgain };
-      refreshPage();
+      if (actionDialog?.submitting) return;
+      actionDialog = { type: 'confirm', id: returnAgain.dataset.returnAgain, submitting: false };
+      syncReturnConfirmDialogUi(false, '');
+      const dialogConfirm = rootElement?.querySelector('#dialog-pengembalian-konfirmasi');
+      if (dialogConfirm && !dialogConfirm.open) {
+        dialogConfirm.showModal?.();
+      }
+      return;
+    }
+    const dialogConfirmEl = rootElement?.querySelector('#dialog-pengembalian-konfirmasi');
+    const dialogSuksesEl = rootElement?.querySelector('#dialog-pengembalian-sukses');
+    if (event.target === dialogConfirmEl || event.target === dialogSuksesEl) {
+      if (actionDialog?.submitting) return;
+      if (dialogConfirmEl?.open) dialogConfirmEl.close?.();
+      if (dialogSuksesEl?.open) dialogSuksesEl.close?.();
+      actionDialog = null;
       return;
     }
     const modalAction = event.target.closest('[data-action]');
     if (modalAction?.dataset.action === 'close-return-dialog') {
+      if (actionDialog?.submitting) return;
+      if (dialogConfirmEl?.open) dialogConfirmEl.close?.();
+      if (dialogSuksesEl?.open) dialogSuksesEl.close?.();
       actionDialog = null;
-      refreshPage();
       return;
     }
     if (modalAction?.dataset.action === 'submit-return-again') {
+      if (actionDialog?.submitting) return;
       const target = DEMO_ROWS.find((row) => row.id === actionDialog?.id);
       if (!target) return;
+      actionDialog.submitting = true;
+      syncReturnConfirmDialogUi(true, '');
       try {
         if (!isMockEnabled() && target.idPengembalian) {
           await ajukanUlangPengembalian(target.idPengembalian);
@@ -387,11 +432,19 @@ export async function mount(root, ctx = {}) {
         }
         target.status = 'menunggu';
         target.tanggalDikembalikan = null;
-        actionDialog = { type: 'success' };
-      } catch {
-        actionDialog = null;
+        actionDialog = { type: 'success', submitting: false };
+        refreshTable();
+        if (dialogSuksesEl && !dialogSuksesEl.open) {
+          dialogSuksesEl.showModal?.();
+        }
+        if (dialogConfirmEl?.open) {
+          dialogConfirmEl.close?.();
+        }
+        syncReturnConfirmDialogUi(false, '');
+      } catch (err) {
+        if (actionDialog) actionDialog.submitting = false;
+        syncReturnConfirmDialogUi(false, err?.message || 'Gagal mengajukan kembali pengembalian.');
       }
-      refreshPage();
       return;
     }
     const page = event.target.closest('[data-page]');
@@ -418,14 +471,32 @@ export async function mount(root, ctx = {}) {
     const input = rootElement.querySelector('[data-search]');
     if (input) { input.value = searchTerm; input.focus(); input.setSelectionRange(searchTerm.length, searchTerm.length); }
   };
+  onKeyDownHandler = (event) => {
+    if (event.key !== 'Escape') return;
+    const dialogConfirm = rootElement?.querySelector('#dialog-pengembalian-konfirmasi');
+    const dialogSukses = rootElement?.querySelector('#dialog-pengembalian-sukses');
+    if (dialogConfirm?.open) {
+      if (actionDialog?.submitting) {
+        event.preventDefault();
+        return;
+      }
+      actionDialog = null;
+    } else if (dialogSukses?.open) {
+      actionDialog = null;
+    }
+  };
   root.addEventListener('click', onClickHandler);
   root.addEventListener('input', onInputHandler);
+  if (typeof window !== 'undefined') window.addEventListener('keydown', onKeyDownHandler);
 }
 
 export function unmount(root) {
   if (root && onClickHandler) root.removeEventListener('click', onClickHandler);
   if (root && onInputHandler) root.removeEventListener('input', onInputHandler);
+  if (typeof window !== 'undefined' && onKeyDownHandler) window.removeEventListener('keydown', onKeyDownHandler);
+  actionDialog = null;
   rootElement = null;
   onClickHandler = null;
   onInputHandler = null;
+  onKeyDownHandler = null;
 }

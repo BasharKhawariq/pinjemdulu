@@ -75,4 +75,19 @@
   --day-blocked-foreground: #A5ACA7;
   --day-partial: #B9863C;
   --day-partial-foreground: #FFFFFF;
+
+  /* Palet latar halaman login (Aurora Background + Gradient Mesh).
+     Semua nilai merupakan turunan dari warna brand PinjemDulu
+     (primary/accent/brand/avatar) plus satu aksen cyan untuk glow kursor. */
+  --pd-login-bg: #050A16;      /* navy dalam sebagai dasar, bukan hitam pekat */
+  --pd-aurora-1: #2F6BFF;      /* turunan --brand (biru terang) */
+  --pd-aurora-2: #1F51C6;      /* --brand */
+  --pd-aurora-3: #38BDF8;      /* aksen cyan (brand-aligned) */
+  --pd-mesh-1: #1E4E9A;        /* --accent */
+  --pd-mesh-2: #3571EE;        /* --avatar */
+  --pd-mesh-3: #2F6BFF;        /* turunan --brand */
+  --pd-mesh-4: #22D3EE;        /* aksen cyan */
+  --pd-mesh-5: #1F51C6;        /* --brand */
+  --pd-glow: #38BDF8;          /* cyan glow kursor */
+  --pd-glow-2: #22D3EE;        /* cyan trail */
 }

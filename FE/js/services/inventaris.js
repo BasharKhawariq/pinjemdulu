@@ -9,7 +9,7 @@ import {
 import { mockKategori } from '../data/kategori.js';
 import * as store from '../state/store.js';
 import { delay, isMockEnabled, apiFetch } from './client.js';
-import { ROLES } from '../lib/constants.js';
+import { ROLES, normalizeStatusPeminjaman } from '../lib/constants.js';
 import { filterKelolaInventaris, paginateKelola } from '../lib/kelola-inventaris.js';
 import {
   validateInventarisInput,
@@ -166,14 +166,27 @@ export async function getInventarisById(id) {
       fotoUrl: it.fotoUrl || null,
       logoUrl: it.logoUrl || null,
       jadwal: Array.isArray(it.jadwal)
-        ? it.jadwal.map((j) => ({
-            ...j,
-            startDate: j.tglMulai || j.startDate,
-            endDate: j.tglSelesai || j.endDate,
-            keperluan: j.keperluan || '',
-            jumlahPinjam: j.jumlahPinjam || 1,
-            status: j.status || 'Disetujui',
-          }))
+        ? it.jadwal.map((j) => {
+            const orgName =
+              j.okiPeminjam ||
+              j.namaOrganisasi ||
+              j.namaOrganisasiPeminjam ||
+              (typeof j.organisasi === 'object'
+                ? j.organisasi?.singkatan || j.organisasi?.namaOrganisasi
+                : j.organisasi) ||
+              '';
+            return {
+              ...j,
+              startDate: j.tglMulai || j.startDate,
+              endDate: j.tglSelesai || j.endDate,
+              keperluan: j.keperluan || '',
+              jumlahPinjam: j.jumlahPinjam || 1,
+              namaOrganisasi: orgName,
+              okiPeminjam: orgName,
+              logoUrl: j.logoPeminjamUrl || j.logoUrl || null,
+              status: normalizeStatusPeminjaman(j.status || 'Disetujui'),
+            };
+          })
         : [],
     };
   }

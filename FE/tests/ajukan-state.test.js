@@ -28,28 +28,43 @@ test('terapkan-tanggal dan hapus-tanggal mengelola rentang sekaligus', () => {
   assert.equal(state.endDate, null);
 });
 
-test('kirim-sukses dan kirim-gagal mengelola status pengiriman', () => {
-  let state = INITIAL_AJUKAN_STATE;
+test('kirim-sukses dan kirim-gagal mengelola status pengiriman dan menutup dialog konfirmasi', () => {
+  let state = reduceAjukanAction(INITIAL_AJUKAN_STATE, { type: 'buka-dialog-konfirmasi' });
+  assert.equal(state.showConfirmModal, true);
   
   state = reduceAjukanAction(state, { type: 'kirim' });
   assert.equal(state.isSubmitting, true);
+  assert.equal(state.showConfirmModal, true);
 
   state = reduceAjukanAction(state, { 
     type: 'kirim-sukses', 
     payload: { idPeminjaman: 'P-123' } 
   });
   assert.equal(state.isSubmitting, false);
+  assert.equal(state.showConfirmModal, false);
   assert.equal(state.isSuccess, true);
   assert.equal(state.idPeminjaman, 'P-123');
   assert.equal(state.isDirty, false);
 
-  state = reduceAjukanAction(INITIAL_AJUKAN_STATE, { 
+  const failedStart = reduceAjukanAction(INITIAL_AJUKAN_STATE, { type: 'buka-dialog-konfirmasi' });
+  state = reduceAjukanAction(failedStart, { 
     type: 'kirim-gagal', 
-    payload: { errors: { jumlah: 'Stok tidak cukup' }, generalError: 'Gagal sistem' } 
+    payload: {
+      errors: { jumlah: 'Stok tidak cukup' },
+      generalError: 'Gagal sistem',
+      showErrorModal: true,
+      errorModalTitle: 'Stok Unit Tidak Tersedia',
+    } 
   });
   assert.equal(state.isSubmitting, false);
+  assert.equal(state.showConfirmModal, false);
+  assert.equal(state.showErrorModal, true);
+  assert.equal(state.errorModalTitle, 'Stok Unit Tidak Tersedia');
   assert.equal(state.errors.jumlah, 'Stok tidak cukup');
   assert.equal(state.generalError, 'Gagal sistem');
+
+  state = reduceAjukanAction(state, { type: 'tutup-dialog-galat' });
+  assert.equal(state.showErrorModal, false);
 });
 
 test('buka-dialog-konfirmasi dan tutup-dialog-konfirmasi mengelola showConfirmModal', () => {

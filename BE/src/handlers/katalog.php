@@ -65,12 +65,26 @@ function h_katalog_detail(array $p): void
 {
     $id = path_id($p);
     $r = katalog_map(katalog_pastikan($id));
-    $r['jadwal'] = db_all(
-        "SELECT tgl_mulai, tgl_selesai, keperluan, jumlah_pinjam, status
-         FROM v_jadwal_peminjaman
-         WHERE id_inventaris = :id AND (tgl_selesai >= fn_hari_ini() OR status = 'Dipinjam')
-         ORDER BY tgl_mulai, tgl_selesai",
+    $jadwalRows = db_all(
+        "SELECT p.id_peminjaman, p.tgl_mulai, p.tgl_selesai, p.keperluan, p.jumlah_pinjam,
+                uo.singkatan AS oki_peminjam, uo.logo_path AS logo_peminjam,
+                CASE
+                  WHEN p.status IN ('Dipinjam', 'Pengembalian') AND p.tgl_selesai < fn_hari_ini() THEN 'Terlambat'
+                  WHEN p.status = 'Pengembalian' THEN 'Dipinjam'
+                  ELSE p.status::text
+                END AS status
+         FROM peminjaman p
+         JOIN pengguna u ON u.nim = p.nim
+         JOIN organisasi uo ON uo.id_organisasi = u.id_organisasi
+         WHERE p.id_inventaris = :id
+           AND p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian')
+           AND (p.tgl_selesai >= fn_hari_ini() OR p.status IN ('Dipinjam', 'Pengembalian'))
+         ORDER BY p.tgl_mulai, p.tgl_selesai",
         ['id' => $id]
+    );
+    $r['jadwal'] = array_map(
+        fn(array $j): array => urlkan($j, ['logo_peminjam' => 'logo_peminjam_url']),
+        $jadwalRows
     );
     json_out(camelize($r));
 }
