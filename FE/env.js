@@ -1,6 +1,6 @@
 window.__ENV__ = {
   // Base URL backend API PinjemDulu
-  API_BASE_URL: 'http://localhost:8000', //jangan diubah ke localhost:8000 pls
+  API_BASE_URL: 'https://pinjemdulu.cloud', //jangan diubah ke localhost:8000 pls
 
   // Mode Mock:
   // false = Konsumsi backend API nyata (default untuk integrasi)
