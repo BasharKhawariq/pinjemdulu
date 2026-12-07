@@ -49,8 +49,10 @@ function peminjaman_detail_out(string $kondisi, array $params): never
 /* ------------------------------ Peminjaman ------------------------------ */
 function h_saya_peminjaman_list(array $p): void
 {
+    $u = me();
     $w = new Where();
-    $w->add('nim_peminjam = ?', [me()['nim']]);
+    $w->add('nim_peminjam = ?', [$u['nim']]);
+    $w->add('id_organisasi_peminjam = ?', [(int) $u['id_organisasi']]);
     $st = qs_enum_multi('status', STATUS_PEMINJAMAN);
     if ($st) {
         $w->add('status::text = ANY(CAST(? AS text[]))', [pg_array($st)]);
@@ -62,15 +64,24 @@ function h_saya_peminjaman_list(array $p): void
 
 function h_saya_peminjaman_detail(array $p): void
 {
-    peminjaman_detail_out('id_peminjaman = :id AND nim_peminjam = :nim', ['id' => path_id($p), 'nim' => me()['nim']]);
+    $u = me();
+    peminjaman_detail_out(
+        'id_peminjaman = :id AND nim_peminjam = :nim AND id_organisasi_peminjam = :org',
+        ['id' => path_id($p), 'nim' => $u['nim'], 'org' => (int) $u['id_organisasi']]
+    );
 }
 
 /** POST /api/pengajuan-saya/peminjaman/{id}/pengembalian : Ajukan Pengembalian (juga dari baris Terlambat). */
 function h_saya_ajukan_pengembalian(array $p): void
 {
     $id = path_id($p);
-    $nim = me()['nim'];
-    ambil_atau_404('SELECT 1 FROM peminjaman WHERE id_peminjaman = :id AND nim = :nim', ['id' => $id, 'nim' => $nim], 'Peminjaman tidak ditemukan');
+    $u = me();
+    $nim = $u['nim'];
+    ambil_atau_404(
+        'SELECT 1 FROM peminjaman WHERE id_peminjaman = :id AND nim = :nim AND id_organisasi_peminjam = :org',
+        ['id' => $id, 'nim' => $nim, 'org' => (int) $u['id_organisasi']],
+        'Peminjaman tidak ditemukan'
+    );
     $idKembali = (int) db_val(
         'SELECT sp_ajukan_pengembalian(CAST(:id AS integer), CAST(:nim AS varchar))',
         ['id' => $id, 'nim' => $nim]
@@ -81,8 +92,13 @@ function h_saya_ajukan_pengembalian(array $p): void
 /* ------------------------------ Pengembalian ----------------------------- */
 function h_saya_pengembalian_list(array $p): void
 {
+    $u = me();
     $w = new Where();
-    $w->add('nim_peminjam = ?', [me()['nim']]);
+    $w->add('nim_peminjam = ?', [$u['nim']]);
+    $w->add(
+        'EXISTS (SELECT 1 FROM peminjaman pm WHERE pm.id_peminjaman = v_pengembalian_detail.id_peminjaman AND pm.id_organisasi_peminjam = ?)',
+        [(int) $u['id_organisasi']]
+    );
     $st = qs_enum_multi('status', STATUS_PENGEMBALIAN);
     if ($st) {
         $w->add('status = ANY(CAST(? AS text[]))', [pg_array($st)]);
@@ -94,9 +110,12 @@ function h_saya_pengembalian_list(array $p): void
 
 function h_saya_pengembalian_detail(array $p): void
 {
+    $u = me();
     $r = ambil_atau_404(
-        'SELECT * FROM v_pengembalian_detail WHERE id_pengembalian = :id AND nim_peminjam = :nim',
-        ['id' => path_id($p), 'nim' => me()['nim']],
+        'SELECT * FROM v_pengembalian_detail v
+         WHERE v.id_pengembalian = :id AND v.nim_peminjam = :nim
+           AND EXISTS (SELECT 1 FROM peminjaman pm WHERE pm.id_peminjaman = v.id_peminjaman AND pm.id_organisasi_peminjam = :org)',
+        ['id' => path_id($p), 'nim' => $u['nim'], 'org' => (int) $u['id_organisasi']],
         'Pengembalian tidak ditemukan'
     );
     json_out(camelize(urlize($r, 'foto_kondisi_path', 'foto_kondisi_url')));
@@ -105,10 +124,13 @@ function h_saya_pengembalian_detail(array $p): void
 /** POST /api/pengajuan-saya/pengembalian/{id}/ajukan-ulang : Ajukan Kembali setelah ditolak PJ. */
 function h_saya_ajukan_ulang(array $p): void
 {
-    $nim = me()['nim'];
+    $u = me();
+    $nim = $u['nim'];
     $r = ambil_atau_404(
-        'SELECT id_peminjaman FROM v_pengembalian_detail WHERE id_pengembalian = :id AND nim_peminjam = :nim',
-        ['id' => path_id($p), 'nim' => $nim],
+        'SELECT v.id_peminjaman FROM v_pengembalian_detail v
+         WHERE v.id_pengembalian = :id AND v.nim_peminjam = :nim
+           AND EXISTS (SELECT 1 FROM peminjaman pm WHERE pm.id_peminjaman = v.id_peminjaman AND pm.id_organisasi_peminjam = :org)',
+        ['id' => path_id($p), 'nim' => $nim, 'org' => (int) $u['id_organisasi']],
         'Pengembalian tidak ditemukan'
     );
     $idKembali = (int) db_val(

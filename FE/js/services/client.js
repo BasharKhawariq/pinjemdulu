@@ -4,7 +4,7 @@
  */
 
 import { ENV } from '../config.js';
-import { getToken } from '../state/session.js';
+import { getToken, expireSession } from '../state/session.js';
 
 let mockOverride = null;
 let pendingRequestsCount = 0;
@@ -88,9 +88,11 @@ export async function apiFetch(endpoint, options = {}) {
     const headers = new Headers(options.headers || {});
 
     // Sertakan token JWT otomatis dari session jika tersedia dan belum diset manual
+    let sentAuthToken = null;
     if (!headers.has('Authorization')) {
       const token = getToken();
       if (token) {
+        sentAuthToken = token;
         headers.set('Authorization', `Bearer ${token}`);
       }
     }
@@ -160,6 +162,17 @@ export async function apiFetch(endpoint, options = {}) {
       error.code = responseData?.code || null;
       error.errors = responseData?.errors || null;
       error.data = responseData;
+
+      const isPublicAuthEndpoint =
+        cleanEndpoint.startsWith('/api/login') ||
+        cleanEndpoint.startsWith('/api/reset-password');
+      const isActiveSessionExpired =
+        response.status === 401 ||
+        (response.status === 403 && error.code === 'AKUN_NONAKTIF' && cleanEndpoint === '/api/me');
+
+      if (sentAuthToken && !isPublicAuthEndpoint && isActiveSessionExpired) {
+        expireSession(sentAuthToken);
+      }
 
       throw error;
     }

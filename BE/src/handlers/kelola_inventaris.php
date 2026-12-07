@@ -25,8 +25,55 @@ function inv_milik_saya(int $id): array
 
 function kategori_harus_ada(?int $id): void
 {
-    if ($id !== null && !db_val('SELECT 1 FROM kategori WHERE id_kategori = :id', ['id' => $id])) {
+    if ($id !== null && !db_val('SELECT 1 FROM kategori WHERE id_kategori = :id AND deleted_at IS NULL', ['id' => $id])) {
         fail(422, 'VALIDASI_GAGAL', 'Data yang dikirim belum valid', ['idKategori' => 'Kategori tidak ditemukan']);
+    }
+}
+
+/** Validasi dan rapikan spasi nama barang inventaris (maks 100 karakter setelah dirapikan). */
+function inventaris_nama_dari_body(array &$err): ?string
+{
+    $nama = f_str('namaBarang', $err, true, 1000, 'Nama barang');
+    if ($nama === null) {
+        return null;
+    }
+    $nama = trim((string) preg_replace('/\s+/u', ' ', $nama));
+    if ($nama === '') {
+        $err['namaBarang'] = 'Nama barang wajib diisi';
+        return null;
+    }
+    if (mb_strlen($nama) > 100) {
+        $err['namaBarang'] = 'Nama barang maksimal 100 karakter';
+        return null;
+    }
+    return $nama;
+}
+
+function inventaris_duplikat(): never
+{
+    fail(
+        409,
+        'INVENTARIS_SUDAH_ADA',
+        'Barang dengan nama tersebut sudah ada di inventaris OKI Anda.',
+        ['namaBarang' => 'Barang dengan nama tersebut sudah ada di inventaris OKI Anda.']
+    );
+}
+
+/** Pastikan nama barang unik dalam OKI yang sama (case-insensitive, hanya inventaris aktif). */
+function inventaris_pastikan_nama_unik(int $idOrg, string $nama, ?int $kecualiId = null): void
+{
+    $params = ['org' => $idOrg, 'nama' => $nama];
+    $extra = '';
+    if ($kecualiId !== null) {
+        $extra = ' AND id_inventaris <> :id';
+        $params['id'] = $kecualiId;
+    }
+    $ada = db_val(
+        'SELECT 1 FROM inventaris WHERE id_organisasi = :org AND lower(nama_barang) = lower(:nama) AND deleted_at IS NULL' . $extra,
+        $params
+    );
+    if ($ada) {
+        inventaris_duplikat();
     }
 }
 
@@ -69,7 +116,7 @@ function h_ki_tambah(array $p): void
 {
     $u = me();
     $err = [];
-    $nama = f_str('namaBarang', $err, true, 100, 'Nama barang');
+    $nama = inventaris_nama_dari_body($err);
     $kat = f_int('idKategori', $err, true, 1, 2147483647, 'Kategori');
     $total = f_int('totalUnit', $err, true, 1, 999, 'Jumlah unit');
     $kond = f_enum('kondisi', $err, ['Baik', 'Rusak'], false, 'Baik', 'Kondisi');
@@ -77,15 +124,23 @@ function h_ki_tambah(array $p): void
     $foto = upload_validasi('foto', MIME_GAMBAR, false, $err, 'Foto barang');
     validasi_selesai($err);
     kategori_harus_ada($kat);
+    inventaris_pastikan_nama_unik((int) $u['id_organisasi'], (string) $nama);
 
     $path = $foto ? storage_put('inventaris', $foto) : null;
-    $id = (int) bersihkan_jika_gagal($path ? [$path] : [], fn() => db_val(
-        'INSERT INTO inventaris (id_organisasi, id_kategori, nama_barang, total_unit, kondisi, deskripsi, foto_path)
-         VALUES (:org, :kat, :nama, :total, CAST(:kond AS kondisi_barang), :desk, :foto)
-         RETURNING id_inventaris',
-        ['org' => $u['id_organisasi'], 'kat' => $kat, 'nama' => $nama, 'total' => $total,
-         'kond' => $kond, 'desk' => $desk, 'foto' => $path]
-    ));
+    try {
+        $id = (int) bersihkan_jika_gagal($path ? [$path] : [], fn() => db_val(
+            'INSERT INTO inventaris (id_organisasi, id_kategori, nama_barang, total_unit, kondisi, deskripsi, foto_path)
+             VALUES (:org, :kat, :nama, :total, CAST(:kond AS kondisi_barang), :desk, :foto)
+             RETURNING id_inventaris',
+            ['org' => $u['id_organisasi'], 'kat' => $kat, 'nama' => $nama, 'total' => $total,
+             'kond' => $kond, 'desk' => $desk, 'foto' => $path]
+        ));
+    } catch (PDOException $e) {
+        if (pg_state($e) === '23505') {
+            inventaris_duplikat();
+        }
+        throw $e;
+    }
     json_out(['message' => 'Barang berhasil ditambahkan', 'idInventaris' => $id], 201);
 }
 
@@ -103,7 +158,7 @@ function h_ki_ubah(array $p): void
     $par = ['id' => $id, 'org' => me()['id_organisasi']];
 
     if (array_key_exists('namaBarang', $b)) {
-        $v = f_str('namaBarang', $err, true, 100, 'Nama barang');
+        $v = inventaris_nama_dari_body($err);
         if ($v !== null) {
             $set[] = 'nama_barang = :nama';
             $par['nama'] = $v;
@@ -146,6 +201,10 @@ function h_ki_ubah(array $p): void
         fail(422, 'VALIDASI_GAGAL', 'Tidak ada perubahan yang dikirim');
     }
 
+    if (isset($par['nama'])) {
+        inventaris_pastikan_nama_unik((int) $par['org'], (string) $par['nama'], $id);
+    }
+
     $pathBaru = $foto ? storage_put('inventaris', $foto) : null;
     if ($pathBaru !== null) {
         $set[] = 'foto_path = :foto';
@@ -155,10 +214,17 @@ function h_ki_ubah(array $p): void
     }
 
     // Kolom di $set seluruhnya literal di atas (tidak ada input pengguna yang masuk ke teks SQL).
-    bersihkan_jika_gagal($pathBaru ? [$pathBaru] : [], fn() => db_exec(
-        'UPDATE inventaris SET ' . implode(', ', $set) . ' WHERE id_inventaris = :id AND id_organisasi = :org AND deleted_at IS NULL',
-        $par
-    ));
+    try {
+        bersihkan_jika_gagal($pathBaru ? [$pathBaru] : [], fn() => db_exec(
+            'UPDATE inventaris SET ' . implode(', ', $set) . ' WHERE id_inventaris = :id AND id_organisasi = :org AND deleted_at IS NULL',
+            $par
+        ));
+    } catch (PDOException $e) {
+        if (pg_state($e) === '23505') {
+            inventaris_duplikat();
+        }
+        throw $e;
+    }
     if ($pathBaru !== null || $hapusFoto) {
         storage_delete($lama['foto_path'] ?? null);
     }

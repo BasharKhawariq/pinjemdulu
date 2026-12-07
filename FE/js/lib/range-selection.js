@@ -16,6 +16,10 @@ export function getPhase(state) {
 }
 
 function isStartValid(iso, ctx) {
+  // Konteks keranjang dapat menyuntikkan validator gabungan (irisan beberapa barang).
+  if (typeof ctx.canStartOn === 'function') {
+    return ctx.canStartOn(iso, ctx);
+  }
   return canStartOn(ctx.bookings, ctx.totalBarang, ctx.jumlahPinjam, iso, ctx.today);
 }
 

@@ -63,11 +63,13 @@ export async function getUsers(params = {}) {
   return [...mockUsers];
 }
 
-export async function updateMockUser(id, updates = {}) {
-  const noWhatsapp = updates.noWhatsapp !== undefined
-    ? requireWhatsapp(updates.noWhatsapp)
-    : undefined;
+function formatRoleApi(role) {
+  return (role === ROLES.PENANGGUNG_JAWAB || role === 'Penanggung Jawab')
+    ? 'Penanggung Jawab'
+    : 'Peminjam';
+}
 
+export async function updateMockUser(id, updates = {}) {
   if (!isMockEnabled()) {
     const nim = String(id).trim();
     if (updates.statusAkun !== undefined) {
@@ -77,15 +79,27 @@ export async function updateMockUser(id, updates = {}) {
         body: { statusAkun: isAktif },
       });
     }
-    if (updates.nama !== undefined || updates.role !== undefined || updates.noWhatsapp !== undefined || (updates.nim !== undefined && updates.nim !== nim)) {
-      const roleFormatted = (updates.role === ROLES.PENANGGUNG_JAWAB || updates.role === 'Penanggung Jawab')
-        ? 'Penanggung Jawab'
-        : 'Peminjam';
+    if (updates.role !== undefined) {
       await apiFetch(`/api/kelola-pengguna/${nim}`, {
         method: 'PUT',
         body: {
-          namaPengguna: updates.nama ? String(updates.nama).trim() : undefined,
-          role: updates.role ? roleFormatted : undefined,
+          role: formatRoleApi(updates.role),
+        },
+      });
+    } else if (
+      updates.nama !== undefined ||
+      updates.namaPengguna !== undefined ||
+      updates.noWhatsapp !== undefined ||
+      (updates.nim !== undefined && updates.nim !== nim)
+    ) {
+      const noWhatsapp = updates.noWhatsapp !== undefined
+        ? requireWhatsapp(updates.noWhatsapp)
+        : undefined;
+      const namaVal = updates.namaPengguna ?? updates.nama;
+      await apiFetch(`/api/kelola-pengguna/${nim}`, {
+        method: 'PUT',
+        body: {
+          namaPengguna: namaVal !== undefined ? String(namaVal).trim() : undefined,
           nim: updates.nim ? String(updates.nim).trim() : undefined,
           noWhatsapp,
         },
@@ -93,6 +107,10 @@ export async function updateMockUser(id, updates = {}) {
     }
     return { id, nim, ...updates };
   }
+
+  const noWhatsapp = updates.noWhatsapp !== undefined
+    ? requireWhatsapp(updates.noWhatsapp)
+    : undefined;
 
   await delay(30);
   const user = mockUsers.find((item) => String(item.id) === String(id));
@@ -116,24 +134,107 @@ export async function updateMockUser(id, updates = {}) {
   return { ...user };
 }
 
-export async function addMockUser(data = {}) {
-  const noWhatsapp = requireWhatsapp(data.noWhatsapp);
+export async function cekNimPengguna(nim, options = {}) {
+  const cleanNim = String(nim || '').trim();
+  if (!/^\d{12}$/.test(cleanNim)) {
+    throw new Error('NIM harus terdiri dari 12 digit angka.');
+  }
 
   if (!isMockEnabled()) {
-    const roleFormatted = (data.role === ROLES.PENANGGUNG_JAWAB || data.role === 'Penanggung Jawab')
-      ? 'Penanggung Jawab'
-      : 'Peminjam';
+    const res = await apiFetch(
+      `/api/kelola-pengguna/${encodeURIComponent(cleanNim)}/cek`,
+      options.signal ? { signal: options.signal } : {}
+    );
+    return {
+      nim: res?.nim || cleanNim,
+      terdaftar: Boolean(res?.terdaftar),
+      sudahDiOkiIni: Boolean(res?.sudahDiOkiIni),
+      statusDiOkiIni: res?.statusDiOkiIni || null,
+      namaPengguna: res?.namaPengguna || '',
+      noWhatsapp: res?.noWhatsapp || '',
+      okiLain: Array.isArray(res?.okiLain) ? res.okiLain : [],
+    };
+  }
+
+  await delay(180);
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Permintaan dibatalkan');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
+
+  const found = mockUsers.find((user) => String(user.nim || '').trim() === cleanNim);
+  if (!found) {
+    return {
+      nim: cleanNim,
+      terdaftar: false,
+      sudahDiOkiIni: false,
+      statusDiOkiIni: null,
+      namaPengguna: '',
+      noWhatsapp: '',
+      okiLain: [],
+    };
+  }
+
+  const foundOrg = String(found.displayOrganization || found.organisasi?.singkatan || found.organisasi?.nama || '').trim();
+  const currentOrg = String(options.currentOrg || '').trim();
+  const sameOki = Boolean(currentOrg && foundOrg && foundOrg.toLowerCase() === currentOrg.toLowerCase());
+
+  return {
+    nim: cleanNim,
+    terdaftar: true,
+    sudahDiOkiIni: sameOki,
+    statusDiOkiIni: sameOki
+      ? { role: formatRoleApi(found.role), statusAktif: found.statusAkun !== STATUS_AKUN.NONAKTIF }
+      : null,
+    namaPengguna: found.nama || found.namaPengguna || '',
+    noWhatsapp: found.noWhatsapp || found.no_whatsapp || '',
+    okiLain: sameOki || !foundOrg
+      ? []
+      : [
+          {
+            idOrganisasi: 0,
+            namaOrganisasi: foundOrg,
+            singkatan: foundOrg,
+            logoUrl: found.logoUrl || null,
+            role: formatRoleApi(found.role),
+            statusAktif: found.statusAkun !== STATUS_AKUN.NONAKTIF,
+          },
+        ],
+  };
+}
+
+export async function addMockUser(data = {}) {
+  if (!isMockEnabled()) {
+    const nimStr = String(data.nim || '').trim();
+    const namaStr = String(data.nama ?? data.namaPengguna ?? '').trim();
+    const waRaw = String(data.noWhatsapp ?? '').trim();
+    const noWhatsapp = waRaw ? requireWhatsapp(waRaw) : undefined;
+
+    const body = {
+      nim: nimStr,
+      role: formatRoleApi(data.role),
+    };
+    if (namaStr) body.namaPengguna = namaStr;
+    if (noWhatsapp) body.noWhatsapp = noWhatsapp;
+
     const res = await apiFetch('/api/kelola-pengguna', {
       method: 'POST',
-      body: {
-        nim: String(data.nim).trim(),
-        namaPengguna: String(data.nama || data.namaPengguna).trim(),
-        role: roleFormatted,
-        noWhatsapp,
-      },
+      body,
     });
-    return res?.data || res;
+
+    if (res?.data && typeof res.data === 'object') {
+      return {
+        ...res.data,
+        message: res.message,
+        akunSudahAda: Boolean(res.akunSudahAda),
+        data: res.data,
+      };
+    }
+    return res;
   }
+
+  const noWhatsapp = requireWhatsapp(data.noWhatsapp);
 
   await delay(30);
   const nama = String(data.nama || '').trim();

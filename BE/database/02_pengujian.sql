@@ -176,8 +176,40 @@ SELECT pg_temp.harus_gagal('Jumlah unit di bawah puncak pemakaian (5)',
 SELECT pg_temp.harus_berhasil('Jumlah unit = puncak pemakaian diizinkan',
   $q$UPDATE inventaris SET total_unit = 5 WHERE nama_barang = 'Tenda Dome 4P'$q$);
 SELECT pg_temp.harus_gagal('total_unit = 0', $q$UPDATE inventaris SET total_unit = 0 WHERE nama_barang = 'Gitar Akustik'$q$, 'check');
-SELECT pg_temp.harus_gagal('Kategori masih dipakai tidak bisa dihapus', $q$DELETE FROM kategori WHERE nama_kategori = 'Audio'$q$, 'foreign key');
+SELECT pg_temp.harus_gagal('1 OKI tidak boleh punya nama barang aktif sama (beda case/spasi/kondisi)',
+  $q$INSERT INTO inventaris (id_organisasi, id_kategori, nama_barang, total_unit, kondisi)
+     SELECT (SELECT id_organisasi FROM organisasi WHERE singkatan = 'THEATRISIC'),
+            (SELECT id_kategori FROM kategori WHERE nama_kategori = 'Audio' AND deleted_at IS NULL),
+            '  gitar   akustik  ', 1, 'Rusak'$q$,
+  'uq_inventaris_nama_oki');
+SELECT pg_temp.harus_berhasil('OKI lain boleh punya nama barang yang sama',
+  $q$INSERT INTO inventaris (id_organisasi, id_kategori, nama_barang, total_unit, kondisi)
+     SELECT (SELECT id_organisasi FROM organisasi WHERE singkatan = 'BEM'),
+            (SELECT id_kategori FROM kategori WHERE nama_kategori = 'Audio' AND deleted_at IS NULL),
+            'Gitar Akustik', 1, 'Baik'$q$);
+SELECT pg_temp.harus_berhasil('Setelah soft delete barang di OKI sama, nama yang sama boleh ditambahkan lagi',
+  $q$INSERT INTO inventaris (id_organisasi, id_kategori, nama_barang, total_unit, kondisi)
+     SELECT id_organisasi, id_kategori, 'Terminal Kabel Roll', 2, 'Baik'
+     FROM inventaris WHERE nama_barang = 'Terminal Kabel Roll' AND deleted_at IS NOT NULL LIMIT 1$q$);
+SELECT pg_temp.harus_gagal('Kategori masih dipakai tidak bisa dihapus fisik', $q$DELETE FROM kategori WHERE nama_kategori = 'Audio'$q$, 'foreign key');
+SELECT pg_temp.harus_gagal('Kategori dengan barang aktif gagal di-soft-delete',
+  format($q$SELECT sp_hapus_kategori(%s, '2441720001')$q$, (SELECT id_kategori FROM kategori WHERE nama_kategori = 'Audio')), 'masih digunakan');
+SELECT pg_temp.harus_berhasil('Buat kategori baru lalu kaitkan ke barang terhapus (simulasi historis)',
+  $q$WITH k AS (INSERT INTO kategori (nama_kategori) VALUES ('KategoriArsip') RETURNING id_kategori)
+     INSERT INTO inventaris (id_organisasi, id_kategori, nama_barang, total_unit, deleted_at)
+     SELECT (SELECT id_organisasi FROM organisasi LIMIT 1), id_kategori, 'Barang Arsip', 1, now() FROM k$q$);
+SELECT pg_temp.harus_berhasil('Soft delete kategori sukses jika hanya dipakai barang terhapus',
+  format($q$SELECT sp_hapus_kategori(%s, '2441720001')$q$, (SELECT id_kategori FROM kategori WHERE nama_kategori = 'KategoriArsip' AND deleted_at IS NULL)));
+SELECT pg_temp.cek('Histori barang terhapus tetap menyimpan nama kategori lamanya',
+  EXISTS (SELECT 1 FROM inventaris i JOIN kategori k ON k.id_kategori = i.id_kategori
+          WHERE i.nama_barang = 'Barang Arsip' AND k.nama_kategori = 'KategoriArsip' AND k.deleted_at IS NOT NULL));
+SELECT pg_temp.harus_berhasil('Nama kategori bekas soft delete boleh dipakai lagi',
+  $q$INSERT INTO kategori (nama_kategori) VALUES ('KategoriArsip')$q$);
 SELECT pg_temp.harus_gagal('Nama kategori unik tanpa beda huruf besar/kecil', $q$INSERT INTO kategori (nama_kategori) VALUES ('audio')$q$, 'uq_kategori_nama');
+SELECT pg_temp.harus_berhasil('Buat kategori berspasi ganda dirapikan menjadi spasi tunggal',
+  $q$INSERT INTO kategori (nama_kategori) VALUES ('  Audio   Visual  ')$q$);
+SELECT pg_temp.harus_gagal('Spasi ganda setelah dirapikan tetap terdeteksi duplikat',
+  $q$INSERT INTO kategori (nama_kategori) VALUES ('audio visual')$q$, 'uq_kategori_nama');
 SELECT pg_temp.harus_gagal('Nama kategori maks 30 karakter', $q$INSERT INTO kategori (nama_kategori) VALUES (repeat('x', 31))$q$, 'value too long');
 
 -- A5. Pengajuan PJ (role naik otomatis lewat trigger)

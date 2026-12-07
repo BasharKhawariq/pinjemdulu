@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import * as DetailPage from '../js/pages/detail.js';
 import { getDetailViewModel } from '../js/lib/detail-inventaris.js';
 import { ROLES, STATUS_PEMINJAMAN } from '../js/lib/constants.js';
+import { initScheduleState, renderInlineScheduleCalendar } from '../js/ui/schedule-calendar.js';
 
 const FORBIDDEN_ESCAPED_TAGS = [
   '&lt;svg',
@@ -65,8 +66,17 @@ test('pages-detail: renderDetailContent merender informasi lengkap barang yang t
   assert.ok(html.includes('href="#/inventaris/inv-1/ajukan"'));
   assert.ok(html.includes('Ajukan Peminjaman'));
   assert.ok(html.includes('Belum ada jadwal peminjaman'));
+  assert.ok(html.includes('Detail Barang Inventaris'));
+  assert.ok(html.includes('Jadwal Peminjaman'));
+  assert.ok(html.includes('Klik jadwal untuk melihat ketersediaan!'));
+  assert.ok(html.includes('mx-auto w-full max-w-none'));
+  assert.equal(html.includes('data-schedule-dialog'), false);
   assert.ok(!html.includes('undefined'));
   assert.ok(!html.includes('[object Object]'));
+  assert.ok(
+    html.indexOf('Detail Barang Inventaris') < html.indexOf('Jadwal Peminjaman'),
+    'Detail barang harus ditampilkan sebelum jadwal pada kolom kiri'
+  );
 
   assertNoEscapedMarkup(html, 'DetailPage.renderDetailContent (Tersedia)');
 });
@@ -161,6 +171,77 @@ test('pages-detail: renderDetailContent menampilkan jadwal aktif beserta rincian
   assert.ok(!html.includes('Belum ada jadwal peminjaman'));
 
   assertNoEscapedMarkup(html, 'DetailPage.renderDetailContent (Dengan Jadwal)');
+});
+
+test('pages-detail: kalender inline menampilkan ringkasan jumlah peminjaman terlambat', () => {
+  const mockInv = {
+    idInventaris: 'inv-overdue',
+    namaBarang: 'Proyektor Epson',
+    namaKategori: 'Elektronik',
+    namaOrganisasi: 'HMTI',
+    totalBarang: 4,
+    kondisi: 'baik',
+  };
+  const bookings = [
+    {
+      id: 'late-1',
+      startDate: '2026-09-25',
+      endDate: '2026-09-28',
+      jumlahPinjam: 2,
+      status: STATUS_PEMINJAMAN.TERLAMBAT,
+      keperluan: 'Diklat Ruang',
+      namaOrganisasi: 'HME',
+    },
+  ];
+  const today = '2026-10-03';
+  const vm = getDetailViewModel(mockInv, bookings, { role: ROLES.PEMINJAM }, today);
+  const html = DetailPage.renderDetailContent(vm, '#/inventaris', today).toString();
+
+  assert.ok(html.includes('1 Peminjaman Terlambat'));
+  assert.ok(html.includes('2 Unit Barang terlambat dikembalikan'));
+  assert.ok(html.includes('data-schedule-inline'));
+  assert.ok(html.includes('Diklat Ruang'));
+  assertNoEscapedMarkup(html, 'DetailPage.renderDetailContent (Terlambat)');
+});
+
+test('schedule calendar UI: hari ini berwarna biru dan urutan hari dimulai Minggu', () => {
+  const today = '2026-10-17';
+  const state = initScheduleState({ today });
+  const html = renderInlineScheduleCalendar(state, { today }).toString();
+  const todayClasses = html.match(/data-date="2026-10-17"[\s\S]{0,250}?class="([^"]+)"/)?.[1] || '';
+
+  assert.match(html, /role="columnheader"[^>]*>S<\/span>/);
+  assert.ok(todayClasses.includes('bg-primary'));
+});
+
+test('schedule calendar UI: tanggal buffer memakai latar kuning', () => {
+  const bookings = [
+    {
+      id: 'buffer-booking',
+      startDate: '2026-10-15',
+      endDate: '2026-10-16',
+      bufferStartDate: '2026-10-14',
+      bufferEndDate: '2026-10-17',
+      status: STATUS_PEMINJAMAN.DISETUJUI,
+    },
+  ];
+  const today = '2026-10-10';
+  const state = initScheduleState({ bookings, today });
+  const html = renderInlineScheduleCalendar(state, { bookings, today }).toString();
+  const bufferClasses = html.match(/data-date="2026-10-14"[\s\S]{0,250}?class="([^"]+)"/)?.[1] || '';
+
+  assert.ok(bufferClasses.includes('bg-day-buffer-soft'));
+});
+
+test('schedule calendar UI: tanggal bulan sebelah tetap terlihat tanpa merusak tinggi baris', () => {
+  const today = '2026-10-17';
+  const state = initScheduleState({ today });
+  const html = renderInlineScheduleCalendar(state, { today }).toString();
+
+  assert.ok(html.includes('aria-label="27 Sep 2026" class="h-9 w-full"'));
+  assert.ok(html.includes('relative flex h-9 w-full items-center justify-center'));
+  assert.ok(html.includes('text-zinc-400'));
+  assert.equal(html.includes('aspect-square w-full'), false);
 });
 
 test('pages-detail: data berbahaya XSS tetap ter-escape aman pada nama dan deskripsi', () => {

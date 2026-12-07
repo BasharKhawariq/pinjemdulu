@@ -36,12 +36,9 @@ CREATE TABLE organisasi (
 
 CREATE TABLE pengguna (
   nim            varchar(20)  PRIMARY KEY,
-  id_organisasi  integer      NOT NULL REFERENCES organisasi (id_organisasi) ON UPDATE CASCADE ON DELETE RESTRICT,
   nama_pengguna  varchar(100) NOT NULL CHECK (btrim(nama_pengguna) <> ''),
   no_whatsapp    varchar(20) NOT NULL,
   password_hash  text         NOT NULL,
-  role           role_pengguna NOT NULL DEFAULT 'Peminjam',
-  status_akun    boolean      NOT NULL DEFAULT true,
   created_at     timestamptz  NOT NULL DEFAULT now(),
   updated_at     timestamptz  NOT NULL DEFAULT now(),
   -- hanya hash bcrypt ($2a$10$ + 53 karakter) yang boleh tersimpan
@@ -49,12 +46,25 @@ CREATE TABLE pengguna (
   CONSTRAINT ck_pengguna_no_whatsapp_not_blank CHECK (btrim(no_whatsapp) <> '')
 );
 
+CREATE TABLE anggota_organisasi (
+  id_anggota    integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nim           varchar(20) NOT NULL REFERENCES pengguna (nim) ON UPDATE CASCADE ON DELETE RESTRICT,
+  id_organisasi integer     NOT NULL REFERENCES organisasi (id_organisasi) ON UPDATE CASCADE ON DELETE RESTRICT,
+  role          role_pengguna NOT NULL DEFAULT 'Peminjam',
+  status_aktif  boolean     NOT NULL DEFAULT true,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  updated_at    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT uq_anggota_nim_org UNIQUE (nim, id_organisasi)
+);
+
 CREATE TABLE kategori (
   id_kategori   integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  nama_kategori varchar(30) NOT NULL CHECK (btrim(nama_kategori) <> '')
+  nama_kategori varchar(30) NOT NULL CHECK (btrim(nama_kategori) <> ''),
+  -- soft delete (riwayat barang terhapus yang pernah memakai kategori tetap utuh)
+  deleted_at    timestamptz
 );
--- nama kategori unik tanpa membedakan huruf besar/kecil
-CREATE UNIQUE INDEX uq_kategori_nama ON kategori (lower(nama_kategori));
+-- nama kategori aktif unik tanpa membedakan huruf besar/kecil
+CREATE UNIQUE INDEX uq_kategori_nama ON kategori (lower(nama_kategori)) WHERE deleted_at IS NULL;
 
 CREATE TABLE inventaris (
   id_inventaris integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -70,11 +80,14 @@ CREATE TABLE inventaris (
   created_at    timestamptz NOT NULL DEFAULT now(),
   updated_at    timestamptz NOT NULL DEFAULT now()
 );
+-- 1 nama barang aktif = 1 entri per OKI (tanpa beda huruf besar/kecil; barang soft-delete boleh dibuat ulang)
+CREATE UNIQUE INDEX uq_inventaris_nama_oki ON inventaris (id_organisasi, lower(nama_barang)) WHERE deleted_at IS NULL;
 
 CREATE TABLE peminjaman (
-  id_peminjaman         integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  nim                   varchar(20) NOT NULL REFERENCES pengguna (nim)             ON UPDATE CASCADE ON DELETE RESTRICT,
-  id_inventaris         integer     NOT NULL REFERENCES inventaris (id_inventaris) ON UPDATE CASCADE ON DELETE RESTRICT,
+  id_peminjaman           integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nim                     varchar(20) NOT NULL REFERENCES pengguna (nim)             ON UPDATE CASCADE ON DELETE RESTRICT,
+  id_organisasi_peminjam  integer     NOT NULL REFERENCES organisasi (id_organisasi) ON UPDATE CASCADE ON DELETE RESTRICT,
+  id_inventaris           integer     NOT NULL REFERENCES inventaris (id_inventaris) ON UPDATE CASCADE ON DELETE RESTRICT,
   jumlah_pinjam         integer     NOT NULL CHECK (jumlah_pinjam > 0),
   tanggal_pengajuan     date        NOT NULL DEFAULT fn_hari_ini(),
   tgl_mulai             date        NOT NULL,
@@ -118,22 +131,23 @@ CREATE TABLE pengembalian (
   CONSTRAINT ck_kembali_tolak CHECK (status <> 'Ditolak' OR (alasan_penolakan IS NOT NULL AND diproses_oleh IS NOT NULL))
 );
 
--- Organisasi pemohon diambil dari pengguna.id_organisasi (tidak diduplikasi => 3NF)
+-- Snapshot organisasi pemohon saat pengajuan (1 NIM dapat tergabung > 1 OKI)
 CREATE TABLE request_pj (
-  id_request       integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-  nim              varchar(20) NOT NULL REFERENCES pengguna (nim) ON UPDATE CASCADE ON DELETE RESTRICT,
-  lampiran_path    text        NOT NULL,                  -- surat rekomendasi (maks 2 MB, divalidasi BE)
-  status           status_request_pj NOT NULL DEFAULT 'Menunggu',
-  tanggal_request  date        NOT NULL DEFAULT fn_hari_ini(),
-  diproses_oleh    varchar(20) REFERENCES pengguna (nim) ON UPDATE CASCADE ON DELETE RESTRICT,
+  id_request            integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  nim                   varchar(20) NOT NULL REFERENCES pengguna (nim) ON UPDATE CASCADE ON DELETE RESTRICT,
+  id_organisasi_pemohon integer     NOT NULL REFERENCES organisasi (id_organisasi) ON UPDATE CASCADE ON DELETE RESTRICT,
+  lampiran_path         text        NOT NULL,                  -- surat rekomendasi (maks 2 MB, divalidasi BE)
+  status                status_request_pj NOT NULL DEFAULT 'Menunggu',
+  tanggal_request       date        NOT NULL DEFAULT fn_hari_ini(),
+  diproses_oleh         varchar(20) REFERENCES pengguna (nim) ON UPDATE CASCADE ON DELETE RESTRICT,
   -- diisi trigger; sumber "Tanggal Disetujui"
-  diproses_pada    timestamptz,
-  alasan_penolakan text,
+  diproses_pada         timestamptz,
+  alasan_penolakan      text,
   CONSTRAINT ck_request_pj_tolak CHECK (status <> 'Ditolak' OR alasan_penolakan IS NOT NULL),
   CONSTRAINT ck_request_pj_proses CHECK (status = 'Menunggu' OR (diproses_oleh IS NOT NULL AND diproses_pada IS NOT NULL))
 );
--- satu pengguna hanya boleh punya satu pengajuan PJ berstatus Menunggu
-CREATE UNIQUE INDEX uq_request_pj_menunggu ON request_pj (nim) WHERE status = 'Menunggu';
+-- satu pengguna hanya boleh punya satu pengajuan PJ berstatus Menunggu per OKI
+CREATE UNIQUE INDEX uq_request_pj_menunggu ON request_pj (nim, id_organisasi_pemohon) WHERE status = 'Menunggu';
 
 CREATE TABLE request_password (
   id_request_password integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -165,15 +179,19 @@ CREATE TABLE log_aktivitas (
 -- ---------------------------------------------------------------------
 -- 3. INDEKS (optimasi query)
 -- ---------------------------------------------------------------------
-CREATE INDEX idx_pengguna_org          ON pengguna (id_organisasi);
-CREATE INDEX idx_inventaris_org_aktif  ON inventaris (id_organisasi) WHERE deleted_at IS NULL;
-CREATE INDEX idx_inventaris_kategori   ON inventaris (id_kategori);
-CREATE INDEX idx_peminjaman_nim_status ON peminjaman (nim, status);
+CREATE INDEX idx_anggota_org_aktif       ON anggota_organisasi (id_organisasi, status_aktif);
+CREATE INDEX idx_anggota_nim_aktif       ON anggota_organisasi (nim, status_aktif);
+CREATE INDEX idx_kategori_aktif          ON kategori (nama_kategori) WHERE deleted_at IS NULL;
+CREATE INDEX idx_inventaris_org_aktif    ON inventaris (id_organisasi) WHERE deleted_at IS NULL;
+CREATE INDEX idx_inventaris_kategori     ON inventaris (id_kategori);
+CREATE INDEX idx_peminjaman_nim_status   ON peminjaman (nim, status);
+CREATE INDEX idx_peminjaman_nim_org_status ON peminjaman (nim, id_organisasi_peminjam, status);
 -- dipakai fn_kalender_ketersediaan: hanya peminjaman yang menahan kuota
 CREATE INDEX idx_peminjaman_kuota ON peminjaman (id_inventaris, tgl_blok_mulai, tgl_blok_selesai)
   WHERE status IN ('Disetujui', 'Dipinjam', 'Pengembalian');
 CREATE INDEX idx_peminjaman_inventaris ON peminjaman (id_inventaris, status);
-CREATE INDEX idx_request_pj_nim        ON request_pj (nim);
+CREATE INDEX idx_request_pj_nim          ON request_pj (nim);
+CREATE INDEX idx_request_pj_nim_org      ON request_pj (nim, id_organisasi_pemohon);
 CREATE INDEX idx_request_password_nim  ON request_password (nim);
 CREATE INDEX idx_log_record            ON log_aktivitas (tabel, id_record);
 
@@ -241,14 +259,32 @@ CREATE FUNCTION fn_pastikan_pj(p_nim varchar, p_id_organisasi integer DEFAULT NU
 RETURNS integer LANGUAGE plpgsql STABLE SET search_path = public AS $$
 DECLARE v_org integer;
 BEGIN
-  SELECT u.id_organisasi INTO v_org
-  FROM pengguna u
-  WHERE u.nim = p_nim AND u.status_akun AND u.role = 'Penanggung Jawab';
+  IF p_id_organisasi IS NOT NULL THEN
+    SELECT ao.id_organisasi INTO v_org
+    FROM anggota_organisasi ao
+    WHERE ao.nim = p_nim
+      AND ao.id_organisasi = p_id_organisasi
+      AND ao.status_aktif
+      AND ao.role = 'Penanggung Jawab';
+    IF NOT FOUND THEN
+      IF EXISTS (
+        SELECT 1 FROM anggota_organisasi ao
+        WHERE ao.nim = p_nim AND ao.status_aktif AND ao.role = 'Penanggung Jawab'
+      ) THEN
+        RAISE EXCEPTION 'Anda hanya dapat mengelola data milik OKI Anda sendiri';
+      END IF;
+      RAISE EXCEPTION 'Aksi ini hanya untuk Penanggung Jawab aktif';
+    END IF;
+    RETURN v_org;
+  END IF;
+
+  SELECT ao.id_organisasi INTO v_org
+  FROM anggota_organisasi ao
+  WHERE ao.nim = p_nim AND ao.status_aktif AND ao.role = 'Penanggung Jawab'
+  ORDER BY ao.id_anggota
+  LIMIT 1;
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Aksi ini hanya untuk Penanggung Jawab aktif';
-  END IF;
-  IF p_id_organisasi IS NOT NULL AND v_org <> p_id_organisasi THEN
-    RAISE EXCEPTION 'Anda hanya dapat mengelola data milik OKI Anda sendiri';
   END IF;
   RETURN v_org;
 END $$;
@@ -256,15 +292,16 @@ END $$;
 -- ---------------------------------------------------------------------
 -- 5. VIEW  (semua security_invoker; tidak ada kolom password_hash)
 -- ---------------------------------------------------------------------
--- 5.1 Inventaris + ketersediaan hari ini (PJ: Kelola Inventaris)
+-- 5.1 Inventaris. unit_keluar = unit yang sudah keluar fisik.
+-- jumlah_tersedia = sisa kuota HARI INI (termasuk Disetujui yang sedang berjalan dan unit terlambat).
 CREATE VIEW v_inventaris WITH (security_invoker = true) AS
 SELECT i.id_inventaris, i.nama_barang, i.id_kategori, k.nama_kategori,
        i.id_organisasi, o.nama_organisasi, o.singkatan, o.logo_path,
        i.total_unit,
        COALESCE(d.unit_keluar, 0)::integer                      AS unit_keluar,
-       (i.total_unit - COALESCE(d.unit_keluar, 0))::integer     AS jumlah_tersedia,
+       COALESCE(kal.sisa_unit, i.total_unit)::integer           AS jumlah_tersedia,
        i.kondisi,
-       CASE WHEN i.total_unit - COALESCE(d.unit_keluar, 0) > 0 THEN 'Tersedia' ELSE 'Dipinjam' END AS ketersediaan,
+       CASE WHEN COALESCE(kal.sisa_unit, i.total_unit) > 0 THEN 'Tersedia' ELSE 'Dipinjam' END AS ketersediaan,
        i.deskripsi, i.foto_path, i.created_at
 FROM inventaris i
 JOIN kategori  k ON k.id_kategori   = i.id_kategori
@@ -272,6 +309,9 @@ JOIN organisasi o ON o.id_organisasi = i.id_organisasi
 LEFT JOIN (SELECT id_inventaris, SUM(jumlah_pinjam) AS unit_keluar
            FROM peminjaman WHERE status IN ('Dipinjam', 'Pengembalian')
            GROUP BY id_inventaris) d ON d.id_inventaris = i.id_inventaris
+LEFT JOIN LATERAL (
+  SELECT sisa_unit FROM fn_kalender_ketersediaan(i.id_inventaris, fn_hari_ini(), fn_hari_ini())
+) kal ON true
 WHERE i.deleted_at IS NULL;
 
 -- 5.2 Katalog (barang Rusak tidak tampil). BE menambah: WHERE id_organisasi <> <OKI user>
@@ -288,24 +328,24 @@ SELECT p.id_inventaris, p.id_peminjaman, p.tgl_mulai, p.tgl_selesai, p.keperluan
          ELSE p.status::text
        END AS status
 FROM peminjaman p
-JOIN pengguna u    ON u.nim = p.nim
-JOIN organisasi uo ON uo.id_organisasi = u.id_organisasi
+JOIN organisasi uo ON uo.id_organisasi = p.id_organisasi_peminjam
 WHERE p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian');
 
 -- 5.4 Detail peminjaman: dipakai Peminjam (filter nim_peminjam) dan PJ (filter id_organisasi_pemilik)
 CREATE VIEW v_peminjaman_detail WITH (security_invoker = true) AS
 SELECT p.id_peminjaman,
        p.nim AS nim_peminjam, u.nama_pengguna AS nama_peminjam,
-       u.id_organisasi AS id_organisasi_peminjam, uo.singkatan AS oki_peminjam,
+       p.id_organisasi_peminjam, uo.singkatan AS oki_peminjam,
        p.id_inventaris, i.nama_barang,
        i.id_organisasi AS id_organisasi_pemilik, oo.singkatan AS oki_pemilik, oo.logo_path AS logo_pemilik,
        p.jumlah_pinjam, p.tanggal_pengajuan, p.tgl_mulai, p.tgl_selesai, p.tanggal_pengambilan,
        p.keperluan, p.status, p.alasan_penolakan,
        p.diproses_oleh AS nim_pemroses, pj.nama_pengguna AS nama_pemroses,
-       p.foto_pengambilan_path, p.created_at
+       p.foto_pengambilan_path, p.created_at,
+       uo.logo_path AS logo_peminjam
 FROM peminjaman p
 JOIN pengguna  u  ON u.nim = p.nim
-JOIN organisasi uo ON uo.id_organisasi = u.id_organisasi
+JOIN organisasi uo ON uo.id_organisasi = p.id_organisasi_peminjam
 JOIN inventaris i ON i.id_inventaris = p.id_inventaris
 JOIN organisasi oo ON oo.id_organisasi = i.id_organisasi
 LEFT JOIN pengguna pj ON pj.nim = p.diproses_oleh;
@@ -319,9 +359,11 @@ SELECT g.id_pengembalian, d.id_peminjaman, d.nim_peminjam, d.nama_peminjam, d.ok
        g.status::text AS status,
        (COALESCE(g.tanggal_pengembalian, g.tanggal_diajukan) > d.tgl_selesai) AS lewat_tenggat,
        g.jumlah_dikembalikan, g.kondisi_kembali, g.foto_kondisi_path, g.sanksi,
-       g.alasan_penolakan, g.diproses_oleh AS nim_pemroses, pj.nama_pengguna AS nama_pemroses
+       g.alasan_penolakan, g.diproses_oleh AS nim_pemroses, pj.nama_pengguna AS nama_pemroses,
+       u.no_whatsapp
 FROM pengembalian g
 JOIN v_peminjaman_detail d ON d.id_peminjaman = g.id_peminjaman
+JOIN pengguna u ON u.nim = d.nim_peminjam
 LEFT JOIN pengguna pj ON pj.nim = g.diproses_oleh
 UNION ALL
 SELECT NULL::integer, d.id_peminjaman, d.nim_peminjam, d.nama_peminjam, d.oki_peminjam,
@@ -330,58 +372,68 @@ SELECT NULL::integer, d.id_peminjaman, d.nim_peminjam, d.nama_peminjam, d.oki_pe
        NULL::date, NULL::date,
        'Terlambat', true,
        NULL::integer, NULL::kondisi_barang, NULL::text, NULL::text,
-       NULL::text, NULL::varchar, NULL::varchar
+       NULL::text, NULL::varchar, NULL::varchar, u.no_whatsapp
 FROM v_peminjaman_detail d
+JOIN pengguna u ON u.nim = d.nim_peminjam
 WHERE d.status = 'Dipinjam' AND d.tgl_selesai < fn_hari_ini();
 
 -- 5.6 Pengajuan PJ (Peminjam: filter nim_pemohon; PJ: filter id_organisasi_pemohon)
 CREATE VIEW v_request_pj_detail WITH (security_invoker = true) AS
 SELECT r.id_request, r.nim AS nim_pemohon, u.nama_pengguna AS nama_pemohon,
-       u.id_organisasi AS id_organisasi_pemohon, o.singkatan AS oki_pemohon, o.logo_path,
+       r.id_organisasi_pemohon, o.singkatan AS oki_pemohon, o.logo_path,
        r.tanggal_request, r.status, r.lampiran_path, r.alasan_penolakan,
        r.diproses_oleh AS nim_pemroses, pj.nama_pengguna AS nama_pemroses,
        (r.diproses_pada AT TIME ZONE 'Asia/Jakarta')::date AS tanggal_diproses   -- = Tanggal Disetujui / Ditolak
 FROM request_pj r
 JOIN pengguna u ON u.nim = r.nim
-JOIN organisasi o ON o.id_organisasi = u.id_organisasi
+JOIN organisasi o ON o.id_organisasi = r.id_organisasi_pemohon
 LEFT JOIN pengguna pj ON pj.nim = r.diproses_oleh;
 
 -- 5.7 Request password (tab List Request Password)
 CREATE VIEW v_request_password_detail WITH (security_invoker = true) AS
-SELECT r.id_request_password, r.nim, u.nama_pengguna, u.id_organisasi AS id_organisasi_pemohon,
+SELECT r.id_request_password, r.nim, u.nama_pengguna, ao.id_organisasi AS id_organisasi_pemohon,
        o.singkatan AS oki_pemohon, r.no_whatsapp, r.tanggal_request, r.status,
        r.pesan_terkirim, r.diproses_oleh AS nim_pemroses, r.dikonfirmasi_pada
 FROM request_password r
 JOIN pengguna u ON u.nim = r.nim
-JOIN organisasi o ON o.id_organisasi = u.id_organisasi;
+JOIN anggota_organisasi ao
+  ON ao.nim = r.nim
+ AND (ao.status_aktif OR r.status = 'Dikonfirmasi')
+JOIN organisasi o ON o.id_organisasi = ao.id_organisasi;
 
 -- 5.8 Daftar pengguna TANPA password_hash (Kelola Pengguna)
 CREATE VIEW v_pengguna AS
-SELECT u.nim, u.nama_pengguna, u.no_whatsapp, u.id_organisasi, o.nama_organisasi, o.singkatan, o.logo_path,
-       u.role, u.status_akun
-FROM pengguna u JOIN organisasi o ON o.id_organisasi = u.id_organisasi;
+SELECT u.nim, u.nama_pengguna, u.no_whatsapp, ao.id_organisasi, o.nama_organisasi, o.singkatan, o.logo_path,
+       ao.role, ao.status_aktif AS status_akun
+FROM anggota_organisasi ao
+JOIN pengguna u ON u.nim = ao.nim
+JOIN organisasi o ON o.id_organisasi = ao.id_organisasi;
 ALTER VIEW v_pengguna SET (security_invoker = true);
 
--- 5.9 Kartu ringkasan Dashboard Peminjam (satu baris per NIM)
+-- 5.9 Kartu ringkasan Dashboard Peminjam (satu baris per (NIM, OKI))
 CREATE VIEW v_dashboard_peminjam WITH (security_invoker = true) AS
-SELECT u.nim,
+SELECT ao.nim,
        pm.total::integer        AS total_peminjaman,
        rp.total::integer        AS total_pengajuan_pj,
        pm.disetujui::integer    AS total_disetujui,
        pm.ditolak::integer      AS total_ditolak,
        pg.dikembalikan::integer AS total_dikembalikan,
-       pg.terlambat::integer    AS total_terlambat
-FROM pengguna u
+       pg.terlambat::integer    AS total_terlambat,
+       ao.id_organisasi
+FROM anggota_organisasi ao
 CROSS JOIN LATERAL (
   SELECT COUNT(*) AS total,
          COUNT(*) FILTER (WHERE status IN ('Disetujui', 'Dipinjam', 'Pengembalian', 'Selesai')) AS disetujui,
          COUNT(*) FILTER (WHERE status = 'Ditolak') AS ditolak
-  FROM peminjaman WHERE nim = u.nim) pm
-CROSS JOIN LATERAL (SELECT COUNT(*) AS total FROM request_pj WHERE nim = u.nim) rp
+  FROM peminjaman WHERE nim = ao.nim AND id_organisasi_peminjam = ao.id_organisasi) pm
 CROSS JOIN LATERAL (
-  SELECT COUNT(*) FILTER (WHERE status = 'Dikembalikan') AS dikembalikan,
-         COUNT(*) FILTER (WHERE status = 'Terlambat')    AS terlambat
-  FROM v_pengembalian_detail WHERE nim_peminjam = u.nim) pg;
+  SELECT COUNT(*) AS total FROM request_pj WHERE nim = ao.nim AND id_organisasi_pemohon = ao.id_organisasi) rp
+CROSS JOIN LATERAL (
+  SELECT COUNT(*) FILTER (WHERE g.status = 'Dikembalikan') AS dikembalikan,
+         COUNT(*) FILTER (WHERE g.status = 'Terlambat')    AS terlambat
+  FROM v_pengembalian_detail g
+  JOIN peminjaman p ON p.id_peminjaman = g.id_peminjaman
+  WHERE g.nim_peminjam = ao.nim AND p.id_organisasi_peminjam = ao.id_organisasi) pg;
 
 -- 5.10 Kartu ringkasan Dashboard PJ + angka badge sidebar (satu baris per OKI)
 CREATE VIEW v_dashboard_pj WITH (security_invoker = true) AS
@@ -391,11 +443,15 @@ SELECT o.id_organisasi,
   (SELECT COUNT(*) FROM v_inventaris v WHERE v.id_organisasi = o.id_organisasi AND v.kondisi = 'Baik' AND v.ketersediaan = 'Tersedia')::integer AS tersedia,
   (SELECT COUNT(*) FROM v_pengembalian_detail g WHERE g.id_organisasi_pemilik = o.id_organisasi AND g.status = 'Terlambat')::integer AS terlambat,
   (SELECT COALESCE(SUM(i.total_unit), 0) FROM inventaris i WHERE i.id_organisasi = o.id_organisasi AND i.deleted_at IS NULL)::integer AS total_unit,
-  (SELECT COUNT(*) FROM request_pj r JOIN pengguna u ON u.nim = r.nim
-    WHERE u.id_organisasi = o.id_organisasi AND r.status = 'Menunggu')::integer AS persetujuan_pj,
+  (SELECT COUNT(*) FROM request_pj r
+    WHERE r.id_organisasi_pemohon = o.id_organisasi AND r.status = 'Menunggu')::integer AS persetujuan_pj,
   (SELECT COUNT(*) FROM v_pengembalian_detail g WHERE g.id_organisasi_pemilik = o.id_organisasi AND g.status = 'Menunggu')::integer AS pengembalian_menunggu,
-  (SELECT COUNT(*) FROM request_password rq JOIN pengguna u ON u.nim = rq.nim
-    WHERE u.id_organisasi = o.id_organisasi AND rq.status = 'Menunggu')::integer AS request_password_menunggu
+  (SELECT COUNT(*) FROM request_password rq
+    WHERE rq.status = 'Menunggu'
+      AND EXISTS (
+        SELECT 1 FROM anggota_organisasi ao
+        WHERE ao.nim = rq.nim AND ao.id_organisasi = o.id_organisasi AND ao.status_aktif
+      ))::integer AS request_password_menunggu
 FROM organisasi o;
 
 -- ---------------------------------------------------------------------
@@ -413,7 +469,8 @@ END $$;
 CREATE TRIGGER trg_pengguna_password BEFORE INSERT ON pengguna
   FOR EACH ROW EXECUTE FUNCTION trg_pengguna_password_default();
 
-CREATE TRIGGER trg_pengguna_updated    BEFORE UPDATE ON pengguna    FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
+CREATE TRIGGER trg_pengguna_updated    BEFORE UPDATE ON pengguna           FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
+CREATE TRIGGER trg_anggota_updated     BEFORE UPDATE ON anggota_organisasi FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 CREATE TRIGGER trg_inventaris_updated  BEFORE UPDATE ON inventaris  FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 CREATE TRIGGER trg_peminjaman_updated  BEFORE UPDATE ON peminjaman  FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
 CREATE TRIGGER trg_pengembalian_updated BEFORE UPDATE ON pengembalian FOR EACH ROW EXECUTE FUNCTION trg_set_updated_at();
@@ -423,15 +480,18 @@ CREATE FUNCTION trg_validasi_peminjaman() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE
   v_inv  inventaris%ROWTYPE;
-  v_user pengguna%ROWTYPE;
 BEGIN
   NEW.status := 'Diajukan';
   NEW.tanggal_pengajuan := fn_hari_ini();
   NEW.diproses_oleh := NULL;  NEW.alasan_penolakan := NULL;
   NEW.tanggal_pengambilan := NULL;  NEW.kondisi_sebelum := NULL;
 
-  SELECT * INTO v_user FROM pengguna WHERE nim = NEW.nim;
-  IF NOT FOUND OR NOT v_user.status_akun THEN
+  IF NEW.id_organisasi_peminjam IS NULL OR NOT EXISTS (
+    SELECT 1 FROM anggota_organisasi ao
+    WHERE ao.nim = NEW.nim
+      AND ao.id_organisasi = NEW.id_organisasi_peminjam
+      AND ao.status_aktif
+  ) THEN
     RAISE EXCEPTION 'Akun peminjam tidak ditemukan atau nonaktif';
   END IF;
 
@@ -439,7 +499,7 @@ BEGIN
   SELECT * INTO v_inv FROM inventaris WHERE id_inventaris = NEW.id_inventaris AND deleted_at IS NULL FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Barang tidak ditemukan'; END IF;
   IF v_inv.kondisi = 'Rusak' THEN RAISE EXCEPTION 'Barang berkondisi Rusak tidak dapat dipinjam'; END IF;
-  IF v_inv.id_organisasi = v_user.id_organisasi THEN RAISE EXCEPTION 'Barang milik OKI Anda tidak dapat dipinjam'; END IF;
+  IF v_inv.id_organisasi = NEW.id_organisasi_peminjam THEN RAISE EXCEPTION 'Barang milik OKI Anda tidak dapat dipinjam'; END IF;
   IF NEW.tgl_mulai < fn_hari_ini() + 2 THEN RAISE EXCEPTION 'Tanggal mulai paling cepat H+2 dari tanggal pengajuan'; END IF;
   IF NEW.tgl_selesai < NEW.tgl_mulai THEN RAISE EXCEPTION 'Tanggal selesai tidak boleh sebelum tanggal mulai'; END IF;
 
@@ -492,6 +552,45 @@ CREATE TRIGGER trg_inventaris_total BEFORE UPDATE OF total_unit ON inventaris
   FOR EACH ROW WHEN (NEW.total_unit < OLD.total_unit)
   EXECUTE FUNCTION trg_validasi_ubah_inventaris();
 
+-- 6.4b Barang aktif tidak boleh memakai kategori yang sudah di-soft-delete
+CREATE FUNCTION trg_validasi_kategori_inventaris() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF NEW.deleted_at IS NULL THEN
+    PERFORM 1 FROM kategori WHERE id_kategori = NEW.id_kategori AND deleted_at IS NULL FOR SHARE;
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Kategori tidak ditemukan';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_inventaris_kategori BEFORE INSERT OR UPDATE OF id_kategori, deleted_at ON inventaris
+  FOR EACH ROW EXECUTE FUNCTION trg_validasi_kategori_inventaris();
+
+-- 6.4c Rapatkan spasi tepi/ganda pada nama kategori sebelum cek unik
+CREATE FUNCTION trg_normalisasi_nama_kategori() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF NEW.nama_kategori IS NOT NULL THEN
+    NEW.nama_kategori := regexp_replace(btrim(NEW.nama_kategori), '\s+', ' ', 'g');
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_kategori_normalisasi BEFORE INSERT OR UPDATE OF nama_kategori ON kategori
+  FOR EACH ROW EXECUTE FUNCTION trg_normalisasi_nama_kategori();
+
+-- 6.4d Rapatkan spasi tepi/ganda pada nama barang inventaris sebelum cek unik per OKI
+CREATE FUNCTION trg_normalisasi_nama_inventaris() RETURNS trigger
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF NEW.nama_barang IS NOT NULL THEN
+    NEW.nama_barang := regexp_replace(btrim(NEW.nama_barang), '\s+', ' ', 'g');
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER trg_inventaris_normalisasi BEFORE INSERT OR UPDATE OF nama_barang ON inventaris
+  FOR EACH ROW EXECUTE FUNCTION trg_normalisasi_nama_inventaris();
+
 -- 6.5 Pengembalian: hanya untuk peminjaman Dipinjam
 CREATE FUNCTION trg_validasi_pengembalian() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public AS $$
@@ -525,11 +624,17 @@ END $$;
 CREATE TRIGGER trg_pengembalian_sinkron AFTER INSERT OR UPDATE OF status ON pengembalian
   FOR EACH ROW EXECUTE FUNCTION trg_pengembalian_sinkron();
 
--- 6.7 Pengajuan PJ: pemohon harus Peminjam aktif; saat disetujui, role otomatis naik
+-- 6.7 Pengajuan PJ: pemohon harus Peminjam aktif di OKI terkait; saat disetujui, role otomatis naik
 CREATE FUNCTION trg_request_pj_validasi() RETURNS trigger
 LANGUAGE plpgsql SET search_path = public AS $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pengguna WHERE nim = NEW.nim AND status_akun AND role = 'Peminjam') THEN
+  IF NEW.id_organisasi_pemohon IS NULL OR NOT EXISTS (
+    SELECT 1 FROM anggota_organisasi ao
+    WHERE ao.nim = NEW.nim
+      AND ao.id_organisasi = NEW.id_organisasi_pemohon
+      AND ao.status_aktif
+      AND ao.role = 'Peminjam'
+  ) THEN
     RAISE EXCEPTION 'Hanya pengguna aktif berrole Peminjam yang dapat mengajukan PJ';
   END IF;
   NEW.status := 'Menunggu';
@@ -546,7 +651,8 @@ BEGIN
   END IF;
   NEW.diproses_pada := now();
   IF NEW.status = 'Disetujui' THEN
-    UPDATE pengguna SET role = 'Penanggung Jawab' WHERE nim = NEW.nim;
+    UPDATE anggota_organisasi SET role = 'Penanggung Jawab'
+    WHERE nim = NEW.nim AND id_organisasi = NEW.id_organisasi_pemohon;
   END IF;
   RETURN NEW;
 END $$;
@@ -594,12 +700,19 @@ BEGIN
   IF NOT FOUND OR u.password_hash <> crypt(p_password, u.password_hash) THEN
     RAISE EXCEPTION 'NIM atau password salah';
   END IF;
-  IF NOT u.status_akun THEN
+  IF NOT EXISTS (
+    SELECT 1 FROM anggota_organisasi ao
+    WHERE ao.nim = u.nim AND ao.status_aktif
+  ) THEN
     RAISE EXCEPTION 'Akun nonaktif, hubungi penanggung jawab';
   END IF;
   RETURN QUERY
-    SELECT u.nim, u.nama_pengguna, u.role, o.id_organisasi, o.nama_organisasi, o.singkatan
-    FROM organisasi o WHERE o.id_organisasi = u.id_organisasi;
+    SELECT u.nim, u.nama_pengguna, ao.role, o.id_organisasi, o.nama_organisasi, o.singkatan
+    FROM anggota_organisasi ao
+    JOIN organisasi o ON o.id_organisasi = ao.id_organisasi
+    WHERE ao.nim = u.nim AND ao.status_aktif
+    ORDER BY (ao.role = 'Penanggung Jawab') DESC, ao.id_anggota
+    LIMIT 1;
 END $$;
 
 CREATE FUNCTION sp_ubah_password(p_nim varchar, p_password_lama text, p_password_baru text)
@@ -659,19 +772,31 @@ BEGIN
   INSERT INTO request_password (nim, no_whatsapp) VALUES (p_nim, v_clean_insert)
   ON CONFLICT (nim) WHERE status = 'Menunggu' DO UPDATE SET no_whatsapp = EXCLUDED.no_whatsapp
   RETURNING id_request_password INTO v_id;
-  RETURN v_id;     -- diteruskan ke PJ dari OKI yang sama (filter id_organisasi_pemohon di BE)
+  RETURN v_id;     -- diteruskan ke PJ dari OKI tempat NIM punya keanggotaan aktif (filter id_organisasi_pemohon di BE)
 END $$;
 
 -- PJ klik "Setujui": buat token acak sekali pakai; MENGEMBALIKAN token asli satu kali saja
-CREATE FUNCTION sp_proses_request_password(p_id_request integer, p_pj_nim varchar)
+CREATE FUNCTION sp_proses_request_password(p_id_request integer, p_pj_nim varchar, p_id_organisasi integer)
 RETURNS text LANGUAGE plpgsql SET search_path = public, extensions AS $$
-DECLARE v_org integer; v_status status_request_password; v_nim varchar; v_token text;
+DECLARE v_pj_org integer; v_status status_request_password; v_nim varchar; v_token text;
 BEGIN
-  SELECT u.id_organisasi, r.status, r.nim INTO v_org, v_status, v_nim
-  FROM request_password r JOIN pengguna u ON u.nim = r.nim
-  WHERE r.id_request_password = p_id_request FOR UPDATE OF r;
+  IF p_id_organisasi IS NULL THEN
+    RAISE EXCEPTION 'Organisasi aktif wajib diisi';
+  END IF;
+  v_pj_org := fn_pastikan_pj(p_pj_nim, p_id_organisasi);
+
+  SELECT r.status, r.nim INTO v_status, v_nim
+  FROM request_password r
+  WHERE r.id_request_password = p_id_request FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Request password tidak ditemukan'; END IF;
-  PERFORM fn_pastikan_pj(p_pj_nim, v_org);
+
+  IF NOT EXISTS (
+    SELECT 1 FROM anggota_organisasi ao
+    WHERE ao.nim = v_nim AND ao.id_organisasi = v_pj_org AND ao.status_aktif
+  ) THEN
+    RAISE EXCEPTION 'Request password tidak ditemukan';
+  END IF;
+
   IF v_status <> 'Menunggu' THEN RAISE EXCEPTION 'Request sudah dikonfirmasi'; END IF;
 
   -- Invalidasikan semua token lama milik peminjam ini yang belum terpakai
@@ -693,15 +818,27 @@ BEGIN
   RETURN v_token;
 END $$;
 
-CREATE FUNCTION sp_konfirmasi_request_password(p_id_request integer, p_pj_nim varchar, p_pesan text)
+CREATE FUNCTION sp_konfirmasi_request_password(p_id_request integer, p_pj_nim varchar, p_pesan text, p_id_organisasi integer)
 RETURNS void LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE v_org integer; v_hash text;
+DECLARE v_pj_org integer; v_nim varchar; v_hash text;
 BEGIN
-  SELECT u.id_organisasi, r.token_hash INTO v_org, v_hash
-  FROM request_password r JOIN pengguna u ON u.nim = r.nim
-  WHERE r.id_request_password = p_id_request FOR UPDATE OF r;
+  IF p_id_organisasi IS NULL THEN
+    RAISE EXCEPTION 'Organisasi aktif wajib diisi';
+  END IF;
+  v_pj_org := fn_pastikan_pj(p_pj_nim, p_id_organisasi);
+
+  SELECT r.nim, r.token_hash INTO v_nim, v_hash
+  FROM request_password r
+  WHERE r.id_request_password = p_id_request FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Request tidak ditemukan'; END IF;
-  PERFORM fn_pastikan_pj(p_pj_nim, v_org);
+
+  IF NOT EXISTS (
+    SELECT 1 FROM anggota_organisasi ao
+    WHERE ao.nim = v_nim AND ao.id_organisasi = v_pj_org AND ao.status_aktif
+  ) THEN
+    RAISE EXCEPTION 'Request tidak ditemukan';
+  END IF;
+
   IF v_hash IS NULL THEN RAISE EXCEPTION 'Proses (setujui) request terlebih dahulu untuk membuat tautan'; END IF;
   UPDATE request_password
      SET status = 'Dikonfirmasi',
@@ -736,45 +873,78 @@ CREATE FUNCTION sp_tambah_pengguna(p_pj_nim varchar, p_nim varchar, p_nama varch
                                    p_id_organisasi integer, p_role role_pengguna DEFAULT 'Peminjam',
                                    p_no_whatsapp varchar DEFAULT '')
 RETURNS varchar LANGUAGE plpgsql SET search_path = public AS $$
+DECLARE v_ada boolean;
 BEGIN
   PERFORM fn_pastikan_pj(p_pj_nim, p_id_organisasi);   -- PJ hanya menambah pengguna ke OKI-nya sendiri
-  IF p_no_whatsapp IS NULL OR btrim(p_no_whatsapp) = '' THEN
-    RAISE EXCEPTION 'Nomor WhatsApp wajib diisi';
+  SELECT EXISTS (SELECT 1 FROM pengguna WHERE nim = p_nim) INTO v_ada;
+
+  IF NOT v_ada THEN
+    IF p_nama IS NULL OR btrim(p_nama) = '' THEN
+      RAISE EXCEPTION 'Nama pengguna wajib diisi';
+    END IF;
+    IF p_no_whatsapp IS NULL OR btrim(p_no_whatsapp) = '' THEN
+      RAISE EXCEPTION 'Nomor WhatsApp wajib diisi';
+    END IF;
+    INSERT INTO pengguna (nim, nama_pengguna, no_whatsapp) VALUES (p_nim, p_nama, p_no_whatsapp);
   END IF;
-  INSERT INTO pengguna (nim, id_organisasi, nama_pengguna, role, no_whatsapp) VALUES (p_nim, p_id_organisasi, p_nama, p_role, p_no_whatsapp);
+
+  INSERT INTO anggota_organisasi (nim, id_organisasi, role, status_aktif)
+  VALUES (p_nim, p_id_organisasi, p_role, true);
+
   RETURN p_nim;
 EXCEPTION WHEN unique_violation THEN
-  RAISE EXCEPTION 'NIM sudah terdaftar';
+  RAISE EXCEPTION 'Pengguna sudah terdaftar di OKI ini';
 END $$;
 
 CREATE FUNCTION sp_ubah_pengguna(p_pj_nim varchar, p_nim_lama varchar, p_nim_baru varchar,
                                  p_nama varchar, p_id_organisasi integer, p_role role_pengguna,
                                  p_no_whatsapp varchar DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE v_org integer;
+DECLARE v_user pengguna%ROWTYPE;
 BEGIN
-  SELECT id_organisasi INTO v_org FROM pengguna WHERE nim = p_nim_lama FOR UPDATE;
+  PERFORM fn_pastikan_pj(p_pj_nim, p_id_organisasi);
+
+  SELECT * INTO v_user FROM pengguna WHERE nim = p_nim_lama;
   IF NOT FOUND THEN RAISE EXCEPTION 'Pengguna tidak ditemukan'; END IF;
-  PERFORM fn_pastikan_pj(p_pj_nim, v_org);            -- hanya pengguna dari OKI PJ sendiri
-  IF p_id_organisasi <> v_org THEN
-    RAISE EXCEPTION 'Pengguna tidak dapat dipindahkan ke OKI lain';
+
+  PERFORM 1 FROM anggota_organisasi
+  WHERE nim = p_nim_lama AND id_organisasi = p_id_organisasi
+  FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Pengguna tidak ditemukan'; END IF;
+
+  IF p_nim_baru IS DISTINCT FROM p_nim_lama
+     OR btrim(COALESCE(p_nama, '')) IS DISTINCT FROM btrim(v_user.nama_pengguna)
+     OR (p_no_whatsapp IS NOT NULL AND btrim(p_no_whatsapp) IS DISTINCT FROM btrim(v_user.no_whatsapp)) THEN
+    RAISE EXCEPTION 'PJ hanya dapat mengubah role keanggotaan di OKI ini';
   END IF;
-  UPDATE pengguna SET nim = p_nim_baru, nama_pengguna = p_nama, role = p_role,
-                      no_whatsapp = COALESCE(p_no_whatsapp, no_whatsapp), updated_at = now()
-  WHERE nim = p_nim_lama;                      -- nim berubah => FK ikut berubah (ON UPDATE CASCADE)
-EXCEPTION WHEN unique_violation THEN
-  RAISE EXCEPTION 'NIM sudah digunakan';
+
+  UPDATE anggota_organisasi
+     SET role = p_role,
+         updated_at = now()
+   WHERE nim = p_nim_lama
+     AND id_organisasi = p_id_organisasi;
 END $$;
 
-CREATE FUNCTION sp_set_status_akun(p_pj_nim varchar, p_nim varchar, p_aktif boolean)
+CREATE FUNCTION sp_set_status_akun(p_pj_nim varchar, p_nim varchar, p_aktif boolean, p_id_organisasi integer)
 RETURNS void LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE v_org integer;
 BEGIN
-  SELECT id_organisasi INTO v_org FROM pengguna WHERE nim = p_nim FOR UPDATE;
+  IF p_id_organisasi IS NULL THEN
+    RAISE EXCEPTION 'Organisasi aktif wajib diisi';
+  END IF;
+  v_org := fn_pastikan_pj(p_pj_nim, p_id_organisasi);
+
+  PERFORM 1 FROM anggota_organisasi
+  WHERE nim = p_nim AND id_organisasi = v_org
+  FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Pengguna tidak ditemukan'; END IF;
-  PERFORM fn_pastikan_pj(p_pj_nim, v_org);            -- hanya pengguna dari OKI PJ sendiri
+
   IF p_nim = p_pj_nim AND NOT p_aktif THEN RAISE EXCEPTION 'Anda tidak dapat menonaktifkan akun sendiri'; END IF;
-  UPDATE pengguna SET status_akun = p_aktif WHERE nim = p_nim;
+
+  UPDATE anggota_organisasi
+     SET status_aktif = p_aktif,
+         updated_at = now()
+   WHERE nim = p_nim AND id_organisasi = v_org;
 END $$;
 
 -- 7.4 Inventaris ------------------------------------------------------
@@ -792,15 +962,34 @@ BEGIN
   UPDATE inventaris SET deleted_at = now() WHERE id_inventaris = p_id_inventaris;
 END $$;
 
+CREATE FUNCTION sp_hapus_kategori(p_id_kategori integer, p_pj_nim varchar, p_id_organisasi integer)
+RETURNS void LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF p_id_organisasi IS NULL THEN
+    RAISE EXCEPTION 'Organisasi aktif wajib diisi';
+  END IF;
+  PERFORM fn_pastikan_pj(p_pj_nim, p_id_organisasi);
+  PERFORM 1 FROM kategori WHERE id_kategori = p_id_kategori AND deleted_at IS NULL FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Kategori tidak ditemukan'; END IF;
+  IF EXISTS (SELECT 1 FROM inventaris WHERE id_kategori = p_id_kategori AND deleted_at IS NULL) THEN
+    RAISE EXCEPTION 'Kategori masih digunakan oleh barang inventaris aktif';
+  END IF;
+  UPDATE kategori SET deleted_at = now() WHERE id_kategori = p_id_kategori;
+END $$;
+
 -- 7.5 Peminjaman ------------------------------------------------------
 -- Semua validasi (H+2, kuota/hari, kondisi, OKI sendiri) dijalankan trigger trg_peminjaman_validasi
 CREATE FUNCTION sp_ajukan_peminjaman(p_nim varchar, p_id_inventaris integer, p_jumlah integer,
-                                     p_tgl_mulai date, p_tgl_selesai date, p_keperluan varchar)
+                                     p_tgl_mulai date, p_tgl_selesai date, p_keperluan varchar,
+                                     p_id_organisasi_peminjam integer)
 RETURNS integer LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE v_id integer;
 BEGIN
-  INSERT INTO peminjaman (nim, id_inventaris, jumlah_pinjam, tgl_mulai, tgl_selesai, keperluan)
-  VALUES (p_nim, p_id_inventaris, p_jumlah, p_tgl_mulai, p_tgl_selesai, p_keperluan)
+  IF p_id_organisasi_peminjam IS NULL THEN
+    RAISE EXCEPTION 'Akun peminjam tidak ditemukan atau nonaktif';
+  END IF;
+  INSERT INTO peminjaman (nim, id_organisasi_peminjam, id_inventaris, jumlah_pinjam, tgl_mulai, tgl_selesai, keperluan)
+  VALUES (p_nim, p_id_organisasi_peminjam, p_id_inventaris, p_jumlah, p_tgl_mulai, p_tgl_selesai, p_keperluan)
   RETURNING id_peminjaman INTO v_id;
   RETURN v_id;
 END $$;
@@ -920,11 +1109,16 @@ BEGIN
 END $$;
 
 -- 7.7 Pengajuan PJ ----------------------------------------------------
-CREATE FUNCTION sp_ajukan_pj(p_nim varchar, p_lampiran_path text)
+CREATE FUNCTION sp_ajukan_pj(p_nim varchar, p_lampiran_path text, p_id_organisasi_pemohon integer)
 RETURNS integer LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE v_id integer;
 BEGIN
-  INSERT INTO request_pj (nim, lampiran_path) VALUES (p_nim, p_lampiran_path) RETURNING id_request INTO v_id;
+  IF p_id_organisasi_pemohon IS NULL THEN
+    RAISE EXCEPTION 'Hanya pengguna aktif berrole Peminjam yang dapat mengajukan PJ';
+  END IF;
+  INSERT INTO request_pj (nim, id_organisasi_pemohon, lampiran_path)
+  VALUES (p_nim, p_id_organisasi_pemohon, p_lampiran_path)
+  RETURNING id_request INTO v_id;
   RETURN v_id;
 EXCEPTION WHEN unique_violation THEN
   RAISE EXCEPTION 'Masih ada pengajuan PJ yang menunggu keputusan';
@@ -934,9 +1128,9 @@ CREATE FUNCTION sp_proses_request_pj(p_id_request integer, p_pj_nim varchar, p_a
 RETURNS void LANGUAGE plpgsql SET search_path = public AS $$
 DECLARE v_org integer; v_status status_request_pj;
 BEGIN
-  SELECT u.id_organisasi, r.status INTO v_org, v_status
-  FROM request_pj r JOIN pengguna u ON u.nim = r.nim
-  WHERE r.id_request = p_id_request FOR UPDATE OF r;
+  SELECT r.id_organisasi_pemohon, r.status INTO v_org, v_status
+  FROM request_pj r
+  WHERE r.id_request = p_id_request FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Pengajuan PJ tidak ditemukan'; END IF;
   PERFORM fn_pastikan_pj(p_pj_nim, v_org);          -- PJ dari OKI yang sama dengan pemohon
   IF v_status <> 'Menunggu' THEN RAISE EXCEPTION 'Pengajuan sudah diproses'; END IF;
@@ -1087,24 +1281,40 @@ INSERT INTO kategori (nama_kategori) VALUES
   ('Elektronik'), ('Audio'), ('Furnitur'), ('Acara'), ('ATK'), ('Dokumentasi');
 
 -- password_hash TIDAK diisi => trigger menjadikannya hash dari NIM
-INSERT INTO pengguna (nim, id_organisasi, nama_pengguna, no_whatsapp, role, status_akun)
-SELECT v.nim, o.id_organisasi, v.nama, v.no_whatsapp, v.role::role_pengguna, v.aktif
+INSERT INTO pengguna (nim, nama_pengguna, no_whatsapp) VALUES
+  ('2441720001', 'Rizky Pratama',   '+6281200000001'),
+  ('2441720006', 'Hendra Kurniawan', '+6281200000002'),
+  ('2441720002', 'Nadia Putri',     '+6281200000003'),
+  ('2441720003', 'Dimas Saputra',   '+6281200000004'),
+  ('2441720004', 'Salsa Maharani',  '+6281200000005'),
+  ('2441720005', 'Bagas Wicaksono', '+6281200000006'),
+  ('2441720011', 'Fajar Nugroho',   '+6281200000007'),
+  ('2441720012', 'Citra Lestari',   '+6281200000008'),
+  ('2441720018', 'Dewi Anggraini',  '+6281200000009'),
+  ('2441720013', 'Andi Setiawan',   '+6281200000010'),
+  ('2441720017', 'Yoga Prasetyo',   '+6281200000011'),
+  ('2441720014', 'Putri Ayu',       '+6281200000012'),
+  ('2441720015', 'Rendra Mahendra', '+6281200000013'),
+  ('2441720016', 'Lina Marlina',    '+6281200000014');
+
+INSERT INTO anggota_organisasi (nim, id_organisasi, role, status_aktif)
+SELECT v.nim, o.id_organisasi, v.role::role_pengguna, v.aktif
 FROM (VALUES
-  ('2441720001', 'HMTI', 'Rizky Pratama', '+6281200000001', 'Penanggung Jawab', true),
-  ('2441720006', 'HMTI', 'Hendra Kurniawan', '+6281200000002', 'Penanggung Jawab', true),
-  ('2441720002', 'BEM', 'Nadia Putri', '+6281200000003', 'Penanggung Jawab', true),
-  ('2441720003', 'THEATRISIC', 'Dimas Saputra', '+6281200000004', 'Penanggung Jawab', true),
-  ('2441720004', 'HME', 'Salsa Maharani', '+6281200000005', 'Penanggung Jawab', true),
-  ('2441720005', 'OPA GANENDRA GIRI', 'Bagas Wicaksono', '+6281200000006', 'Penanggung Jawab', true),
-  ('2441720011', 'HMTI', 'Fajar Nugroho', '+6281200000007', 'Peminjam', true),
-  ('2441720012', 'HMTI', 'Citra Lestari', '+6281200000008', 'Peminjam', true),
-  ('2441720018', 'HMTI', 'Dewi Anggraini', '+6281200000009', 'Peminjam', false),
-  ('2441720013', 'BEM', 'Andi Setiawan', '+6281200000010', 'Peminjam', true),
-  ('2441720017', 'BEM', 'Yoga Prasetyo', '+6281200000011', 'Peminjam', true),
-  ('2441720014', 'THEATRISIC', 'Putri Ayu', '+6281200000012', 'Peminjam', true),
-  ('2441720015', 'HME', 'Rendra Mahendra', '+6281200000013', 'Peminjam', true),
-  ('2441720016', 'OPA GANENDRA GIRI', 'Lina Marlina', '+6281200000014', 'Peminjam', true)
-) AS v(nim, oki, nama, no_whatsapp, role, aktif)
+  ('2441720001', 'HMTI',              'Penanggung Jawab', true),
+  ('2441720006', 'HMTI',              'Penanggung Jawab', true),
+  ('2441720002', 'BEM',               'Penanggung Jawab', true),
+  ('2441720003', 'THEATRISIC',        'Penanggung Jawab', true),
+  ('2441720004', 'HME',               'Penanggung Jawab', true),
+  ('2441720005', 'OPA GANENDRA GIRI', 'Penanggung Jawab', true),
+  ('2441720011', 'HMTI',              'Peminjam',         true),
+  ('2441720012', 'HMTI',              'Peminjam',         true),
+  ('2441720018', 'HMTI',              'Peminjam',         false),
+  ('2441720013', 'BEM',               'Peminjam',         true),
+  ('2441720017', 'BEM',               'Peminjam',         true),
+  ('2441720014', 'THEATRISIC',        'Peminjam',         true),
+  ('2441720015', 'HME',               'Peminjam',         true),
+  ('2441720016', 'OPA GANENDRA GIRI', 'Peminjam',         true)
+) AS v(nim, oki, role, aktif)
 JOIN organisasi o ON o.singkatan = v.oki;
 
 INSERT INTO inventaris (id_organisasi, id_kategori, nama_barang, total_unit, kondisi, deskripsi)
@@ -1130,9 +1340,9 @@ JOIN organisasi o ON o.singkatan = v.oki
 JOIN kategori   k ON k.nama_kategori = v.kategori;
 
 -- offset hari relatif ke hari ini: aju=tgl pengajuan, mulai, selesai, ambil=tgl pengambilan
-INSERT INTO peminjaman (nim, id_inventaris, jumlah_pinjam, tanggal_pengajuan, tgl_mulai, tgl_selesai,
+INSERT INTO peminjaman (nim, id_organisasi_peminjam, id_inventaris, jumlah_pinjam, tanggal_pengajuan, tgl_mulai, tgl_selesai,
                         keperluan, status, diproses_oleh, alasan_penolakan, tanggal_pengambilan)
-SELECT v.nim, i.id_inventaris, v.jml, h.d + v.aju, h.d + v.mulai, h.d + v.selesai,
+SELECT v.nim, ao.id_organisasi, i.id_inventaris, v.jml, h.d + v.aju, h.d + v.mulai, h.d + v.selesai,
        v.keperluan, v.status::status_peminjaman, v.pj, v.alasan, h.d + v.ambil
 FROM (VALUES
   ('2441720011', 'Sound System Portable',   1, -14, -10,  -8, 'Seminar Nasional Teknologi',        'Selesai',      '2441720002', NULL::text, -10),
@@ -1149,6 +1359,7 @@ FROM (VALUES
   ('2441720015', 'Proyektor Epson EB-X500', 1, -30, -26, -25, 'Presentasi Proposal Kegiatan HME',   'Selesai',      '2441720006', NULL,       -26),
   ('2441720016', 'Backdrop Panggung',       1,  -5,   3,   4, 'Malam Puncak Dies Natalis OPA GANENDRA GIRI',   'Diajukan',     NULL,         NULL,       NULL)
 ) AS v(nim, barang, jml, aju, mulai, selesai, keperluan, status, pj, alasan, ambil)
+JOIN anggota_organisasi ao ON ao.nim = v.nim
 JOIN inventaris i ON i.nama_barang = v.barang
 CROSS JOIN (SELECT fn_hari_ini() AS d) h;
 
@@ -1166,14 +1377,15 @@ FROM (VALUES
 JOIN peminjaman p ON p.keperluan = v.keperluan
 CROSS JOIN (SELECT fn_hari_ini() AS d) h;
 
-INSERT INTO request_pj (nim, lampiran_path, status, tanggal_request, diproses_oleh, diproses_pada, alasan_penolakan)
-SELECT v.nim, 'request-pj/' || v.nim || '/surat_rekomendasi.jpg', v.status::status_request_pj,
+INSERT INTO request_pj (nim, id_organisasi_pemohon, lampiran_path, status, tanggal_request, diproses_oleh, diproses_pada, alasan_penolakan)
+SELECT v.nim, ao.id_organisasi, 'request-pj/' || v.nim || '/surat_rekomendasi.jpg', v.status::status_request_pj,
        fn_hari_ini() + v.aju, v.pj, now() + v.proses * interval '1 day', v.alasan
 FROM (VALUES
   ('2441720011', 'Menunggu',  -1,  NULL::text,   NULL::int, NULL::text),
   ('2441720013', 'Ditolak',   -6,  '2441720002', -5,  'Lampiran surat tidak terbaca, unggah ulang'),
   ('2441720006', 'Disetujui', -40, '2441720001', -39, NULL)
-) AS v(nim, status, aju, pj, proses, alasan);
+) AS v(nim, status, aju, pj, proses, alasan)
+JOIN anggota_organisasi ao ON ao.nim = v.nim;
 
 INSERT INTO request_password (nim, no_whatsapp, status, tanggal_request, token_hash, token_kedaluwarsa,
                               pesan_terkirim, diproses_oleh, dikonfirmasi_pada)

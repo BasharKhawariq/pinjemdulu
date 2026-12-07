@@ -356,7 +356,10 @@ export function renderFeedbackModal(feedback) {
  */
 export function renderKategoriActions(kat, sizeClass = 'h-8 w-8') {
   const totalBarang = Number(kat.totalBarang || 0);
-  const isDipakai = totalBarang > 0;
+  const isDipakai = totalBarang > 0 || kat.bisaDihapus === false;
+  const alasanDipakai = totalBarang > 0
+    ? `Dipakai ${totalBarang} barang`
+    : 'Kategori masih terikat relasi';
 
   return html`
     <div class="flex items-center justify-center gap-0" role="group" aria-label="Aksi kategori ${kat.namaKategori}">
@@ -374,13 +377,13 @@ export function renderKategoriActions(kat, sizeClass = 'h-8 w-8') {
 
       ${isDipakai
         ? html`
-            <span class="sr-only">Dipakai ${totalBarang} barang</span>
+            <span class="sr-only">${alasanDipakai}</span>
             <button
               type="button"
               disabled
               aria-disabled="true"
-              aria-label="Hapus kategori ${kat.namaKategori} nonaktif karena masih digunakan (Dipakai ${totalBarang} barang)"
-              title="Dipakai ${totalBarang} barang"
+              aria-label="Hapus kategori ${kat.namaKategori} nonaktif karena masih digunakan (${alasanDipakai})"
+              title="${alasanDipakai}"
               class="inline-flex ${sizeClass} items-center justify-center rounded-xl text-slate-300 cursor-not-allowed opacity-50"
             >
               ${renderIcon('Trash2', 'h-4 w-4')}

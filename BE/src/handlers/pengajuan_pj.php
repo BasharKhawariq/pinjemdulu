@@ -22,8 +22,10 @@ function req_pj_detail_map(array $r): array
 
 function h_pengajuan_pj_list(array $p): void
 {
+    $u = me();
     $w = new Where();
-    $w->add('nim_pemohon = ?', [me()['nim']]);
+    $w->add('nim_pemohon = ?', [$u['nim']]);
+    $w->add('id_organisasi_pemohon = ?', [(int) $u['id_organisasi']]);
     $st = qs_enum_multi('status', STATUS_REQUEST_PJ);
     if ($st) {
         $w->add('status::text = ANY(CAST(? AS text[]))', [pg_array($st)]);
@@ -33,9 +35,10 @@ function h_pengajuan_pj_list(array $p): void
 
 function h_pengajuan_pj_detail(array $p): void
 {
+    $u = me();
     $r = ambil_atau_404(
-        'SELECT * FROM v_request_pj_detail WHERE id_request = :id AND nim_pemohon = :nim',
-        ['id' => path_id($p), 'nim' => me()['nim']],
+        'SELECT * FROM v_request_pj_detail WHERE id_request = :id AND nim_pemohon = :nim AND id_organisasi_pemohon = :org',
+        ['id' => path_id($p), 'nim' => $u['nim'], 'org' => (int) $u['id_organisasi']],
         'Pengajuan tidak ditemukan'
     );
     json_out(camelize(req_pj_detail_map($r)));
@@ -49,15 +52,18 @@ function h_pengajuan_pj_buat(array $p): void
     $file = upload_validasi('lampiran', MIME_LAMPIRAN, true, $err, 'Lampiran surat');
     validasi_selesai($err);
 
-    // Cegah unggahan sia-sia bila sudah ada pengajuan yang menunggu (aturan tetap dijaga database).
-    if (db_val("SELECT 1 FROM request_pj WHERE nim = :nim AND status = 'Menunggu'", ['nim' => $u['nim']])) {
+    // Cegah unggahan sia-sia bila sudah ada pengajuan yang menunggu pada OKI aktif.
+    if (db_val(
+        "SELECT 1 FROM request_pj WHERE nim = :nim AND id_organisasi_pemohon = :org AND status = 'Menunggu'",
+        ['nim' => $u['nim'], 'org' => (int) $u['id_organisasi']]
+    )) {
         fail(422, 'ATURAN_BISNIS', 'Masih ada pengajuan PJ yang menunggu keputusan');
     }
 
     $path = storage_put('lampiran-pj', $file);
     $id = (int) bersihkan_jika_gagal([$path], fn() => db_val(
-        'SELECT sp_ajukan_pj(CAST(:nim AS varchar), CAST(:path AS text))',
-        ['nim' => $u['nim'], 'path' => $path]
+        'SELECT sp_ajukan_pj(CAST(:nim AS varchar), CAST(:path AS text), CAST(:org AS integer))',
+        ['nim' => $u['nim'], 'path' => $path, 'org' => (int) $u['id_organisasi']]
     ));
     json_out(['message' => 'Pengajuan PJ berhasil dikirim', 'idRequest' => $id], 201);
 }

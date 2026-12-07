@@ -149,6 +149,7 @@ test('pages-ajukan: render gerbang terbuka untuk peminjam normal dan PJ OKI lain
   assert.ok(html.includes('Keperluan Peminjaman Barang'));
   assert.ok(html.includes('id="input-keperluan"'));
   assert.ok(html.includes('id="tanggal-peminjaman-trigger"'));
+  assert.equal(html.includes('Paling cepat '), false, 'tanggal yang tidak tersedia ditunjukkan langsung pada date picker');
   assertNoEscapedMarkup(html);
   assert.equal(html.includes('undefined'), false);
 });

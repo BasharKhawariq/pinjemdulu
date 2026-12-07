@@ -8,6 +8,7 @@ import {
   ALASAN_TOMBOL_AJUKAN,
 } from '../js/lib/detail-inventaris.js';
 import { ROLES, STATUS_PEMINJAMAN } from '../js/lib/constants.js';
+import { getBookingRanges } from '../js/lib/schedule-calendar-model.js';
 
 const mockInvBaik = {
   idInventaris: 'inv-1',
@@ -173,6 +174,22 @@ test('filterAndSortJadwal: mendukung dan menormalisasi status PascalCase dari AP
   assert.equal(hasil[1].status, STATUS_PEMINJAMAN.DIPINJAM);
 });
 
+test('filterAndSortJadwal: tanggal buffer default mencakup satu hari persiapan dan pengecekan', () => {
+  const [booking] = filterAndSortJadwal([
+    {
+      id: 'buffer-default',
+      startDate: '2026-12-10',
+      endDate: '2026-12-12',
+      status: STATUS_PEMINJAMAN.DISETUJUI,
+      jumlahPinjam: 1,
+    },
+  ]);
+  const ranges = getBookingRanges(booking);
+
+  assert.equal(ranges.bufFrom, '2026-12-09');
+  assert.equal(ranges.bufTo, '2026-12-13');
+});
+
 test('detail-inventaris: memetakan okiPeminjam, mempromosikan status Dipinjam lewat jatuh tempo menjadi Terlambat, dan membatasi pengajuan saat semua unit terlambat', () => {
   const jadwal = [
     {
@@ -199,4 +216,45 @@ test('detail-inventaris: memetakan okiPeminjam, mempromosikan status Dipinjam le
   const vm3 = getDetailViewModel({ ...mockInvBaik, totalBarang: 3, sisaHariIni: 2 }, jadwal, user, '2026-12-02');
   assert.equal(vm3.jadwal[0].status, STATUS_PEMINJAMAN.TERLAMBAT);
   assert.equal(vm3.ajukanStatus.enabled, true);
+});
+
+test('detail-inventaris: sisa hari ini mengurangi unit terlambat dan peminjaman disetujui yang mencakup hari ini', () => {
+  const jadwal = [
+    {
+      idPeminjaman: 301,
+      startDate: '2026-11-20',
+      endDate: '2026-11-23',
+      status: 'Terlambat',
+      jumlahPinjam: 2,
+      keperluan: 'Latihan',
+      okiPeminjam: 'BEM',
+    },
+    {
+      idPeminjaman: 302,
+      startDate: '2026-11-22',
+      endDate: '2026-11-23',
+      status: 'Terlambat',
+      jumlahPinjam: 2,
+      keperluan: 'Diksar',
+      okiPeminjam: 'PP',
+    },
+    {
+      idPeminjaman: 303,
+      startDate: '2026-11-29',
+      endDate: '2026-12-06',
+      status: 'Disetujui',
+      jumlahPinjam: 1,
+      keperluan: 'Presentasi',
+      okiPeminjam: 'HMM',
+    },
+  ];
+  const vm = getDetailViewModel(
+    { ...mockInvBaik, totalBarang: 5, sisaHariIni: 1 },
+    jadwal,
+    { role: ROLES.PEMINJAM },
+    '2026-12-04'
+  );
+  assert.equal(vm.sisaBerikutnya, 1);
+  assert.equal(vm.tanggalPalingCepat > '2026-12-04', true);
+  assert.equal(vm.tersedia, true);
 });

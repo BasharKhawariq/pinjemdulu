@@ -313,3 +313,116 @@ test('pages-kelola-pengembalian: execute-approve mengirim jumlah sesuai jumlahPi
     globalThis.fetch = origFetch;
   }
 });
+
+test('pages-kelola-pengembalian: pengingat terlambat bisa disalin dan membuka WhatsApp dengan pesan terisi', async () => {
+  const origFetch = globalThis.fetch;
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const listeners = new Map();
+  const requestedUrls = [];
+  let copiedMessage = '';
+  let openedUrl = '';
+  let openedTarget = '';
+  const windowStub = {
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+    open(url, target) {
+      openedUrl = url;
+      openedTarget = target;
+      return {};
+    },
+  };
+  const root = {
+    innerHTML: '',
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    querySelector() {
+      return null;
+    },
+  };
+  globalThis.fetch = async (url) => {
+    requestedUrls.push(String(url));
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => 'application/json' },
+      async json() {
+        return {
+          data: [
+            {
+              idPengembalian: null,
+              idPeminjaman: 120,
+              namaPeminjam: 'Muhammad Rifqi',
+              nimPeminjam: '2441720001',
+              okiPeminjam: 'PP',
+              namaBarang: 'Kabel HDMI',
+              jumlahPinjam: 1,
+              tglMulai: '2026-01-01',
+              tglSelesai: '2026-01-02',
+              status: 'Terlambat',
+              noWhatsapp: '+62 812-3456-7890',
+            },
+          ],
+        };
+      },
+    };
+  };
+  const dispatchClick = async (dataset) => {
+    const target = {
+      closest(selector) {
+        return selector === '[data-action]' ? { dataset } : null;
+      },
+    };
+    for (const fn of [...(listeners.get('click') || [])]) {
+      await fn({ target });
+    }
+  };
+
+  setMockEnabled(false);
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: windowStub });
+  Object.defineProperty(globalThis, 'navigator', {
+    configurable: true,
+    value: { clipboard: { writeText: async (message) => { copiedMessage = message; } } },
+  });
+
+  try {
+    await KelolaPengembalianPage.mount(root);
+    assert.ok(root.innerHTML.includes('data-action="send-whatsapp-reminder" data-id="120"'));
+    assert.ok(requestedUrls.some((url) => url.includes('/api/kelola-pengembalian')));
+    assert.equal(requestedUrls.some((url) => url.includes('/api/kelola-pengguna')), false);
+
+    await dispatchClick({ action: 'send-whatsapp-reminder', id: '120' });
+    assert.ok(root.innerHTML.includes('Detail Pengembalian'));
+    assert.ok(root.innerHTML.includes('Nomor Whatsapp'));
+    assert.ok(root.innerHTML.includes('value="+62 812-3456-7890"'));
+    assert.ok(root.innerHTML.includes('Salin Pesan'));
+    assert.ok(root.innerHTML.includes('Kirim Pesan'));
+    assert.equal(root.innerHTML.includes('data-action="open-whatsapp-reminder" disabled'), false);
+
+    await dispatchClick({ action: 'copy-whatsapp-reminder' });
+    assert.ok(copiedMessage.includes('Kabel HDMI'));
+    assert.ok(copiedMessage.includes('Tanggal Pengembalian:'));
+    assert.ok(root.innerHTML.includes('Pesan berhasil disalin.'));
+
+    await dispatchClick({ action: 'open-whatsapp-reminder' });
+    assert.equal(openedTarget, '_blank');
+    const url = new URL(openedUrl);
+    assert.equal(url.hostname, 'wa.me');
+    assert.equal(url.pathname, '/6281234567890');
+    assert.equal(url.searchParams.get('text'), copiedMessage);
+  } finally {
+    KelolaPengembalianPage.unmount();
+    setMockEnabled(null);
+    globalThis.fetch = origFetch;
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow);
+    else delete globalThis.window;
+    if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+    else delete globalThis.navigator;
+  }
+});

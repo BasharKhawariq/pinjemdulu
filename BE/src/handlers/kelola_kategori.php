@@ -9,7 +9,17 @@ declare(strict_types=1);
 function kategori_nama_dari_body(): string
 {
     $err = [];
-    $nama = f_str('namaKategori', $err, true, 30, 'Nama kategori');
+    // Ambil input mentah lebih dulu agar spasi tepi dan spasi ganda di tengah dirapatkan
+    // seragam dengan FE sebelum memeriksa batas maksimal 30 karakter.
+    $nama = f_str('namaKategori', $err, true, 1000, 'Nama kategori');
+    if ($nama !== null) {
+        $nama = trim((string) preg_replace('/\s+/u', ' ', $nama));
+        if ($nama === '') {
+            $err['namaKategori'] = 'Nama kategori wajib diisi';
+        } elseif (mb_strlen($nama) > 30) {
+            $err['namaKategori'] = 'Nama kategori maksimal 30 karakter';
+        }
+    }
     validasi_selesai($err);
     return (string) $nama;
 }
@@ -22,9 +32,11 @@ function kategori_sudah_ada(): never
 function h_kk_list(array $p): void
 {
     $from = '(SELECT k.id_kategori, k.nama_kategori,
-                     COUNT(i.id_inventaris) FILTER (WHERE i.deleted_at IS NULL)::integer AS jumlah_barang,
+                     COUNT(i.id_inventaris)::integer AS jumlah_barang,
                      (COUNT(i.id_inventaris) = 0) AS bisa_dihapus
-              FROM kategori k LEFT JOIN inventaris i ON i.id_kategori = k.id_kategori
+              FROM kategori k
+              LEFT JOIN inventaris i ON i.id_kategori = k.id_kategori AND i.deleted_at IS NULL
+              WHERE k.deleted_at IS NULL
               GROUP BY k.id_kategori, k.nama_kategori) t';
     $w = new Where();
     filter_cari($w, ['nama_kategori']);
@@ -50,7 +62,10 @@ function h_kk_ubah(array $p): void
     $id = path_id($p);
     $nama = kategori_nama_dari_body();
     try {
-        $n = db_exec('UPDATE kategori SET nama_kategori = :n WHERE id_kategori = :id', ['n' => $nama, 'id' => $id]);
+        $n = db_exec(
+            'UPDATE kategori SET nama_kategori = :n WHERE id_kategori = :id AND deleted_at IS NULL',
+            ['n' => $nama, 'id' => $id]
+        );
     } catch (PDOException $e) {
         if (pg_state($e) === '23505') {
             kategori_sudah_ada();
@@ -66,14 +81,37 @@ function h_kk_ubah(array $p): void
 function h_kk_hapus(array $p): void
 {
     $id = path_id($p);
-    ambil_atau_404('SELECT 1 FROM kategori WHERE id_kategori = :id', ['id' => $id], 'Kategori tidak ditemukan');
+    ambil_atau_404(
+        'SELECT 1 FROM kategori WHERE id_kategori = :id AND deleted_at IS NULL',
+        ['id' => $id],
+        'Kategori tidak ditemukan'
+    );
     try {
-        db_exec('DELETE FROM kategori WHERE id_kategori = :id', ['id' => $id]);
+        // Hapus lunak via stored procedure agar riwayat barang terhapus yang memakai kategori tetap utuh.
+        $u = me();
+        db_one(
+            'SELECT sp_hapus_kategori(CAST(:id AS integer), CAST(:nim AS varchar), CAST(:org AS integer))',
+            ['id' => $id, 'nim' => $u['nim'], 'org' => (int) $u['id_organisasi']]
+        );
     } catch (PDOException $e) {
-        if (pg_state($e) === '23503') {
-            // Dipakai untuk dialog "Kategori Tidak Bisa Dihapus" di FE.
-            $jml = (int) db_val('SELECT COUNT(*) FROM inventaris WHERE id_kategori = :id', ['id' => $id]);
-            fail(409, 'KATEGORI_DIPAKAI', 'Kategori Tidak Bisa Dihapus karena masih dipakai oleh barang inventaris', ['jumlahBarang' => (string) $jml]);
+        if (pg_state($e) === 'P0001') {
+            $msg = pg_message($e);
+            if (str_contains($msg, 'Kategori tidak ditemukan')) {
+                fail(404, 'NOT_FOUND', 'Kategori tidak ditemukan');
+            }
+            if (str_contains($msg, 'masih digunakan')) {
+                // Dipakai untuk dialog "Kategori Tidak Bisa Dihapus" di FE.
+                $jml = (int) db_val(
+                    'SELECT COUNT(*) FROM inventaris WHERE id_kategori = :id AND deleted_at IS NULL',
+                    ['id' => $id]
+                );
+                fail(
+                    409,
+                    'KATEGORI_DIPAKAI',
+                    'Kategori Tidak Bisa Dihapus karena masih dipakai oleh barang inventaris',
+                    ['jumlahBarang' => (string) $jml]
+                );
+            }
         }
         throw $e;
     }

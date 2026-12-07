@@ -11,8 +11,14 @@ import { getSystemToday } from '../services/peminjaman.js';
 import { getDetailViewModel } from '../lib/detail-inventaris.js';
 import { plainTextToHtml } from '../lib/deskripsi.js';
 import { CATALOG_QUERY_KEY, buildKatalogUrl } from '../lib/catalog-nav.js';
-import { STATUS_PEMINJAMAN_VARIANT, getStatusLabel } from '../lib/constants.js';
 import { renderOrganisasiBadge, renderKategoriBadge } from './inventaris.js';
+import {
+  initScheduleState,
+  renderInlineScheduleCalendar,
+  mountScheduleCalendar,
+} from '../ui/schedule-calendar.js';
+import { formatTanggal } from '../lib/format.js';
+import { addToKeranjang } from '../state/keranjang.js';
 
 /**
  * Render skeleton loading untuk halaman detail.
@@ -20,17 +26,17 @@ import { renderOrganisasiBadge, renderKategoriBadge } from './inventaris.js';
  */
 export function renderDetailSkeleton() {
   return html`
-    <div class="w-full space-y-6">
+    <div class="mx-auto w-full max-w-none space-y-4">
       <div class="flex items-center gap-3">
         <div class="${skeletonClass('h-10 w-10 rounded-full')}"></div>
         <div class="${skeletonClass('h-8 w-64 rounded-xl')}"></div>
       </div>
-      <div class="grid grid-cols-1 gap-6 lg:grid-cols-5">
-        <div class="space-y-6 lg:col-span-3">
-          <div class="${skeletonClass('aspect-[16/10] w-full rounded-2xl')}"></div>
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.14fr)_minmax(0,1fr)]">
+        <div class="space-y-3">
+          <div class="${skeletonClass('aspect-[16/9] w-full rounded-2xl')}"></div>
           <div class="${skeletonClass('h-48 w-full rounded-2xl')}"></div>
         </div>
-        <div class="lg:col-span-2">
+        <div>
           <div class="${skeletonClass('h-96 w-full rounded-2xl')}"></div>
         </div>
       </div>
@@ -39,112 +45,13 @@ export function renderDetailSkeleton() {
 }
 
 /**
- * Render item jadwal peminjaman.
- * @param {object} item
- * @param {number} idx
- * @returns {import('../ui/html.js').SafeHtml}
- */
-export function renderJadwalItem(item, idx) {
-  const badgeVariant = STATUS_PEMINJAMAN_VARIANT[item.status] || 'default';
-  const statusLabel = getStatusLabel(item.status, 'peminjaman');
-
-  return html`
-    <li
-      id="jadwal-item-${idx}"
-      class="rounded-xl border border-zinc-200 bg-white transition-all overflow-hidden"
-    >
-      <button
-        type="button"
-        data-action="toggle-jadwal"
-        data-index="${idx}"
-        aria-expanded="false"
-        class="flex w-full items-center gap-3 p-3 text-left sm:p-4 hover:bg-zinc-50/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <!-- Blok Tanggal Mulai -->
-        <div class="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-xl border border-zinc-200 bg-zinc-50 text-center sm:h-16 sm:w-16">
-          <span class="text-lg font-bold leading-none text-zinc-900 sm:text-xl">
-            ${item.startShort?.hari || '-'}
-          </span>
-          <span class="mt-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 sm:text-xs">
-            ${item.startShort?.bulan || '-'}
-          </span>
-        </div>
-
-        <!-- Keperluan & Rentang Tanggal -->
-        <div class="min-w-0 flex-1">
-          <p class="truncate text-sm font-semibold text-zinc-900 sm:text-base">
-            ${item.keperluan}
-          </p>
-          <p class="mt-0.5 truncate text-xs text-zinc-500 sm:text-sm">
-            ${item.rentangText}
-          </p>
-        </div>
-
-        <!-- Status Badge & Chevron Desktop -->
-        <div class="hidden items-center gap-3 sm:flex">
-          <span class="${badgeClass(badgeVariant)}">
-            ${statusLabel}
-          </span>
-          <span class="text-zinc-400 transition-transform duration-200" id="chevron-jadwal-${idx}">
-            ${renderIcon('ChevronDown', 'h-4 w-4')}
-          </span>
-        </div>
-
-        <!-- Chevron Mobile -->
-        <div class="flex items-center gap-2 sm:hidden">
-          <span class="text-zinc-400 transition-transform duration-200" id="chevron-mobile-jadwal-${idx}">
-            ${renderIcon('ChevronDown', 'h-4 w-4')}
-          </span>
-        </div>
-      </button>
-
-      <!-- Panel Rincian Tersembunyi (Expandable) -->
-      <div id="details-jadwal-${idx}" class="hidden border-t border-zinc-100 bg-zinc-50/50 px-3 pb-4 pt-3 sm:px-5 sm:pb-5">
-        <dl class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
-          <div class="flex items-center gap-2">
-            <span class="text-zinc-400">${renderIcon('Package', 'h-4 w-4')}</span>
-            <div>
-              <dt class="text-[11px] uppercase tracking-wide text-zinc-500">Jumlah Unit</dt>
-              <dd class="text-sm font-medium text-zinc-900">${item.jumlahPinjam} unit</dd>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <span class="text-zinc-400">${renderIcon('Building2', 'h-4 w-4')}</span>
-            <div>
-              <dt class="text-[11px] uppercase tracking-wide text-zinc-500">OKI Peminjam</dt>
-              <dd class="text-sm font-medium text-zinc-900">${renderOrganisasiBadge(item.namaOrganisasi, item.logoUrl)}</dd>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <span class="text-zinc-400">${renderIcon('ShieldCheck', 'h-4 w-4')}</span>
-            <div>
-              <dt class="text-[11px] uppercase tracking-wide text-zinc-500">Hari Persiapan</dt>
-              <dd class="text-sm font-medium text-zinc-900">${item.bufferStartDate}</dd>
-            </div>
-          </div>
-
-          <div class="flex items-center gap-2">
-            <span class="text-zinc-400">${renderIcon('CheckCircle2', 'h-4 w-4')}</span>
-            <div>
-              <dt class="text-[11px] uppercase tracking-wide text-zinc-500">Hari Pengecekan</dt>
-              <dd class="text-sm font-medium text-zinc-900">${item.bufferEndDate}</dd>
-            </div>
-          </div>
-        </dl>
-      </div>
-    </li>
-  `;
-}
-
-/**
  * Render konten lengkap detail inventaris setelah data tersedia.
  * @param {object} vm - View model dari getDetailViewModel
  * @param {string} hrefKatalog
+ * @param {string} [today] - Tanggal sistem (ISO) untuk menandai keterlambatan.
  * @returns {import('../ui/html.js').SafeHtml}
  */
-export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
+export function renderDetailContent(vm, hrefKatalog = '#/inventaris', today = getSystemToday()) {
   const hrefAjukan = `#/inventaris/${encodeURIComponent(vm.idInventaris)}/ajukan`;
 
   // Deskripsi aman (baris ganda jadi p, baris tunggal jadi br)
@@ -189,7 +96,7 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
         type="button"
         disabled
         aria-disabled="true"
-        class="${buttonClass({ size: 'lg' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
+        class="${buttonClass({ size: 'sm' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
       >
         ${renderIcon('Ban', 'mr-2 h-4 w-4')}
         <span>Barang Milik OKI Anda</span>
@@ -210,7 +117,7 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
         type="button"
         disabled
         aria-disabled="true"
-        class="${buttonClass({ size: 'lg' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
+        class="${buttonClass({ size: 'sm' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
       >
         ${renderIcon('AlertTriangle', 'mr-2 h-4 w-4')}
         <span>Barang Rusak (Tidak Dapat Dipinjam)</span>
@@ -222,7 +129,7 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
         type="button"
         disabled
         aria-disabled="true"
-        class="${buttonClass({ size: 'lg' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
+        class="${buttonClass({ size: 'sm' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
       >
         ${renderIcon('Ban', 'mr-2 h-4 w-4')}
         <span>Stok Tidak Tersedia</span>
@@ -243,7 +150,7 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
         type="button"
         disabled
         aria-disabled="true"
-        class="${buttonClass({ size: 'lg' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
+        class="${buttonClass({ size: 'sm' })} w-full rounded-2xl font-semibold opacity-60 cursor-not-allowed"
       >
         ${renderIcon('Clock', 'mr-2 h-4 w-4')}
         <span>Stok Belum Dikembalikan</span>
@@ -251,46 +158,64 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
     `;
   } else {
     buttonMarkup = html`
-      <a
-        href="${hrefAjukan}"
-        id="btn-ajukan-peminjaman"
-        aria-label="Ajukan peminjaman ${vm.namaBarang}"
-        class="${buttonClass({ variant: 'default', size: 'lg' })} w-full rounded-2xl font-semibold shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
-      >
-        Ajukan Peminjaman
-      </a>
+      <div class="flex flex-col gap-2">
+        <a
+          href="${hrefAjukan}"
+          id="btn-ajukan-peminjaman"
+          aria-label="Ajukan peminjaman ${vm.namaBarang}"
+          class="${buttonClass({ variant: 'default', size: 'sm' })} w-full rounded-2xl font-semibold shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+        >
+          Ajukan Peminjaman
+        </a>
+        <button
+          type="button"
+          id="btn-tambah-keranjang"
+          data-action="tambah-keranjang"
+          data-id="${vm.idInventaris}"
+          aria-label="Tambah ${vm.namaBarang} ke keranjang"
+          class="${buttonClass({ variant: 'outline', size: 'sm' })} w-full rounded-2xl font-semibold gap-2"
+        >
+          ${renderIcon('ShoppingCart', 'h-4 w-4')}
+          <span>Tambah ke Keranjang</span>
+        </button>
+      </div>
     `;
   }
 
-  // Daftar Jadwal
-  const jadwalSection = vm.jadwal.length === 0
+  // Kalender jadwal tampil langsung di kolom kanan halaman detail.
+  const adaJadwal = vm.jadwal.length > 0;
+
+  const jadwalSection = adaJadwal
     ? html`
+        <div data-schedule-inline>
+          ${renderInlineScheduleCalendar(
+            initScheduleState({ bookings: vm.jadwal, today }),
+            { bookings: vm.jadwal, today }
+          )}
+        </div>
+      `
+    : html`
         <div class="rounded-2xl border border-dashed border-zinc-300 bg-white p-8 text-center">
           <p class="text-sm font-semibold text-zinc-900">Belum ada jadwal peminjaman</p>
           <p class="mt-1 text-xs text-zinc-500">
             Saat ini belum ada kegiatan yang memesan barang ini di masa mendatang.
           </p>
         </div>
-      `
-    : html`
-        <ul class="flex flex-col gap-2" role="list">
-          ${vm.jadwal.map((j, idx) => renderJadwalItem(j, idx))}
-        </ul>
       `;
 
   return html`
-    <div class="pd-page-in w-full">
+    <div class="pd-page-in mx-auto w-full max-w-none">
       <!-- Baris Header Navigasi -->
-      <div class="mb-6 flex items-start justify-between gap-3">
+      <div class="mb-4 flex items-start justify-between gap-3">
         <div class="flex min-w-0 items-start gap-3">
           <a
             href="${hrefKatalog}"
             aria-label="Kembali ke katalog inventaris"
-            class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 transition active:scale-95 button-hover-soft-neutral"
+            class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-zinc-200 bg-white text-zinc-600 transition active:scale-95 button-hover-soft-neutral"
           >
-            ${renderIcon('ArrowLeft', 'h-4 w-4')}
+            ${renderIcon('ArrowLeft', 'h-3.5 w-3.5')}
           </a>
-          <h1 class="truncate text-xl font-semibold tracking-tight text-zinc-900 sm:text-2xl">
+          <h1 class="truncate text-base font-semibold tracking-tight text-zinc-900">
             ${vm.namaBarang}
           </h1>
         </div>
@@ -300,67 +225,43 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
       </div>
 
       <!-- Grid Konten 2 Kolom -->
-      <div class="grid grid-cols-1 gap-6 lg:grid-cols-5">
-        <!-- Kolom Kiri: Foto Besar + Jadwal Peminjaman -->
-        <div class="space-y-6 lg:col-span-3">
-          <div class="pd-fade-in overflow-hidden rounded-2xl border border-zinc-200 bg-white p-3 sm:p-4">
-            <div class="relative aspect-[16/10] w-full overflow-hidden rounded-xl bg-zinc-100">
+      <div class="grid grid-cols-1 gap-3 md:grid-cols-[minmax(0,1.14fr)_minmax(0,1fr)]">
+        <!-- Kolom Kiri: Foto Besar + Detail Barang -->
+        <div class="space-y-2.5">
+          <div class="pd-fade-in overflow-hidden rounded-xl">
+            <div class="relative aspect-[16/9] w-full overflow-hidden rounded-xl bg-zinc-100">
               ${imageMarkup}
             </div>
           </div>
 
-          <section aria-labelledby="jadwal-heading" class="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-6 shadow-sm">
-            <div class="mb-4 flex items-start justify-between gap-3">
-              <div>
-                <h2 id="jadwal-heading" class="text-base font-semibold text-zinc-900 sm:text-lg">
-                  Jadwal Peminjaman
-                </h2>
-                <p class="mt-1 text-xs text-zinc-500 sm:text-sm">
-                  Klik jadwal untuk melihat rincian unit dan waktu persiapan.
-                </p>
-              </div>
-              <span class="text-zinc-400">${renderIcon('CalendarDays', 'h-5 w-5')}</span>
-            </div>
-
-            ${jadwalSection}
-          </section>
-        </div>
-
-        <!-- Kolom Kanan: Detail Info Card -->
-        <div class="lg:col-span-2">
-          <div class="${cardClass('overflow-hidden rounded-2xl shadow-sm bg-white border border-zinc-200 p-4 sm:p-6 space-y-5')}">
+          <div class="${cardClass('overflow-hidden rounded-xl shadow-sm bg-white border border-zinc-200 p-4 space-y-4')}">
             <header>
-              <h2 class="text-base font-semibold text-zinc-900 sm:text-lg">
+              <h2 class="text-sm font-semibold text-zinc-900">
                 Detail Barang Inventaris
               </h2>
-              <p class="mt-0.5 text-xs text-zinc-500 sm:text-sm">
-                Informasi ketersediaan, kondisi, dan pemilik barang.
-              </p>
             </header>
 
             ${alertBox}
 
             <!-- Baris Informasi -->
-            <div class="space-y-3.5 rounded-xl border border-zinc-100 bg-zinc-50/60 p-3.5 sm:p-4">
-              <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between text-xs sm:text-sm">
-                <span class="font-medium text-zinc-500 uppercase tracking-wide text-[11px]">Tersedia hari ini</span>
-                <span class="font-medium text-zinc-900">
-                  <span class="font-bold text-primary">${vm.isRusak ? 0 : vm.sisaHariIni}</span>
-                  <span class="text-zinc-500">dari ${vm.totalBarang} unit</span>
+            <div class="space-y-1.5">
+              <div class="flex items-center justify-between gap-3 text-xs">
+                <span class="font-medium text-zinc-700">Ketersediaan Unit</span>
+                <span class="text-right font-medium text-zinc-800">
+                  <span>${vm.isRusak ? 0 : vm.sisaBerikutnya} dari ${vm.totalBarang}</span>
+                  ${!vm.isRusak && vm.tanggalPalingCepat
+                    ? html`<span class="mt-0.5 block text-[11px] text-zinc-500">Per ${formatTanggal(vm.tanggalPalingCepat)}</span>`
+                    : ''}
                 </span>
               </div>
 
-              <div class="h-px w-full bg-zinc-200/60"></div>
-
-              <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between text-xs sm:text-sm">
-                <span class="font-medium text-zinc-500 uppercase tracking-wide text-[11px]">Kondisi</span>
-                <span class="font-semibold text-zinc-900">${vm.labelKondisi}</span>
+              <div class="flex items-center justify-between gap-3 text-xs">
+                <span class="font-medium text-zinc-700">Kondisi</span>
+                <span class="${badgeClass(vm.isRusak ? 'danger' : 'success')}">${vm.labelKondisi}</span>
               </div>
 
-              <div class="h-px w-full bg-zinc-200/60"></div>
-
-              <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between text-xs sm:text-sm">
-                <span class="font-medium text-zinc-500 uppercase tracking-wide text-[11px]">Ketersediaan</span>
+              <div class="flex items-center justify-between gap-3 text-xs">
+                <span class="font-medium text-zinc-700">Ketersediaan</span>
                 <div>
                   ${vm.tersedia
                     ? html`<span class="${badgeClass('success')}">Tersedia</span>`
@@ -370,30 +271,41 @@ export function renderDetailContent(vm, hrefKatalog = '#/inventaris') {
                 </div>
               </div>
 
-              <div class="h-px w-full bg-zinc-200/60"></div>
-
-              <div class="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between text-xs sm:text-sm">
-                <span class="font-medium text-zinc-500 uppercase tracking-wide text-[11px]">Pemilik Inventaris</span>
+              <div class="flex items-center justify-between gap-3 text-xs">
+                <span class="font-medium text-zinc-700">Pemilik Inventaris</span>
                 <div>${renderOrganisasiBadge(vm.namaOrganisasi, vm.logoUrl)}</div>
               </div>
             </div>
 
             <!-- Deskripsi Barang -->
             <div>
-              <span class="mb-2 block text-xs font-medium uppercase tracking-wide text-zinc-500">
+              <span class="mb-1.5 block text-sm font-medium text-zinc-700">
                 Deskripsi
               </span>
-              <div class="rounded-xl border border-zinc-100 bg-zinc-50/50 p-3 leading-relaxed">
+              <div class="text-[11px] leading-relaxed text-zinc-600">
                 ${deskripsiHtml}
               </div>
             </div>
 
             <!-- Tombol Aksi -->
-            <div class="pt-2">
+            <div class="pt-1">
               ${buttonMarkup}
             </div>
           </div>
         </div>
+
+        <!-- Kolom Kanan: Jadwal Peminjaman -->
+        <section aria-labelledby="jadwal-heading">
+          <div class="mb-3">
+            <h2 id="jadwal-heading" class="text-sm font-semibold text-zinc-900">
+              Jadwal Peminjaman
+            </h2>
+            <p class="mt-0.5 text-xs leading-4 text-zinc-500">
+              Klik jadwal untuk melihat ketersediaan!
+            </p>
+          </div>
+          ${jadwalSection}
+        </section>
       </div>
     </div>
   `;
@@ -459,6 +371,8 @@ export async function mount(root, ctx = {}) {
   }
 
   let isCancelled = false;
+  let scheduleCalendar = null;
+  let currentVm = null;
 
   async function loadDetail() {
     container.innerHTML = renderDetailSkeleton().toString();
@@ -471,8 +385,19 @@ export async function mount(root, ctx = {}) {
 
       if (isCancelled) return;
 
-      const vm = getDetailViewModel(inv, jadwalList, ctx.user, getSystemToday());
-      container.innerHTML = renderDetailContent(vm, hrefKatalog).toString();
+      const todayIso = getSystemToday();
+      const vm = getDetailViewModel(inv, jadwalList, ctx.user, todayIso);
+      currentVm = vm;
+      container.innerHTML = renderDetailContent(vm, hrefKatalog, todayIso).toString();
+
+      // Pasang popup kalender jadwal di atas markup yang sudah dirender.
+      scheduleCalendar?.unmount();
+      scheduleCalendar = mountScheduleCalendar(container, {
+        namaBarang: vm.namaBarang,
+        totalBarang: vm.totalBarang,
+        bookings: vm.jadwal,
+        today: todayIso,
+      });
     } catch (err) {
       if (isCancelled) return;
 
@@ -530,34 +455,40 @@ export async function mount(root, ctx = {}) {
 
   loadDetail();
 
-  // Delegasi Event Klik untuk Accordion Jadwal & Retry
+  // Umpan balik singkat pada tombol setelah barang berhasil ditambahkan.
+  function flashAddedKeranjang(btn) {
+    if (!btn || btn.dataset.added === '1') return;
+    const original = btn.innerHTML;
+    btn.dataset.added = '1';
+    btn.disabled = true;
+    btn.innerHTML = `${renderIcon('Check', 'h-4 w-4')}<span>Ditambahkan ke Keranjang</span>`;
+    window.setTimeout(() => {
+      if (!btn.isConnected) return;
+      btn.innerHTML = original;
+      btn.disabled = false;
+      delete btn.dataset.added;
+    }, 1200);
+  }
+
+  // Delegasi Event Klik untuk Retry & Tambah ke keranjang (kalender jadwal
+  // dikelola komponennya sendiri).
   function handleClick(e) {
-    const toggleBtn = e.target.closest('[data-action="toggle-jadwal"]');
-    if (toggleBtn) {
-      const idx = toggleBtn.getAttribute('data-index');
-      const detailsEl = container.querySelector(`#details-jadwal-${idx}`);
-      const chevronEl = container.querySelector(`#chevron-jadwal-${idx}`);
-      const chevronMobileEl = container.querySelector(`#chevron-mobile-jadwal-${idx}`);
-
-      if (detailsEl) {
-        const isHidden = detailsEl.classList.contains('hidden');
-        detailsEl.classList.toggle('hidden');
-        // Panel dibuka -> animasi masuk halus; ditutup -> bersihkan kelas animasi.
-        if (isHidden) {
-          detailsEl.classList.add('pd-fade-in');
-        } else {
-          detailsEl.classList.remove('pd-fade-in');
-        }
-        toggleBtn.setAttribute('aria-expanded', isHidden ? 'true' : 'false');
-        if (chevronEl) chevronEl.classList.toggle('rotate-180', isHidden);
-        if (chevronMobileEl) chevronMobileEl.classList.toggle('rotate-180', isHidden);
-      }
-      return;
-    }
-
     const retryBtn = e.target.closest('[data-action="retry-detail"]');
     if (retryBtn) {
       loadDetail();
+      return;
+    }
+
+    const tambahBtn = e.target.closest('[data-action="tambah-keranjang"]');
+    if (tambahBtn) {
+      if (!currentVm) return;
+      addToKeranjang({
+        idInventaris: currentVm.idInventaris,
+        jumlah: 1,
+        namaBarang: currentVm.namaBarang,
+        oki: currentVm.namaOrganisasi,
+      });
+      flashAddedKeranjang(tambahBtn);
       return;
     }
   }
@@ -567,5 +498,7 @@ export async function mount(root, ctx = {}) {
   return function unmount() {
     isCancelled = true;
     container.removeEventListener('click', handleClick);
+    scheduleCalendar?.unmount();
+    scheduleCalendar = null;
   };
 }

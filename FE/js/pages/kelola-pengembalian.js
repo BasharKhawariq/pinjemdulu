@@ -43,7 +43,9 @@ let lateTooltipVisible = false;
 let lateTooltipHovered = false;
 let lateTooltipClickTimeout = null;
 let modalRow = null;
-let activeDialog = null; // 'detail' | 'confirm-approve' | 'form-approve' | 'confirm-submit-form' | 'confirm-cancel-form' | 'success-approve' | 'confirm-reject' | 'form-reject' | 'success-reject'
+let activeDialog = null; // 'detail' | 'whatsapp-reminder' | 'confirm-approve' | 'form-approve' | 'confirm-submit-form' | 'confirm-cancel-form' | 'success-approve' | 'confirm-reject' | 'form-reject' | 'success-reject'
+let whatsappCopied = false;
+let whatsappFeedback = '';
 let rejectionValidationCount = 0;
 let returnFormValidationCount = 0;
 let formData = {
@@ -141,6 +143,46 @@ function personName(row) {
 
 function personNim(row) {
   return row.pengguna?.nim || row.peminjam?.nim || row.nim || '254107020890';
+}
+
+function personWhatsapp(row) {
+  return row.peminjam?.noWhatsapp
+    || row.peminjam?.no_whatsapp
+    || row.pengguna?.noWhatsapp
+    || row.pengguna?.no_whatsapp
+    || row.noWhatsapp
+    || row.no_whatsapp
+    || '';
+}
+
+function whatsappInternationalNumber(value) {
+  const digits = String(value || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`;
+  if (digits.startsWith('62')) return digits;
+  return `62${digits}`;
+}
+
+function buildLateReminderMessage(row) {
+  const name = personName(row);
+  const dueDate = row.endDate || row.selesai || row.tanggalSelesai;
+  return `Halo *${name}*! 👋
+
+Kami ingin mengingatkan bahwa peminjaman barang Anda telah melewati tanggal pengembalian.
+
+*Detail Peminjaman:*
+- Barang: ${itemName(row)}
+- Jumlah: ${row.jumlahPinjam ?? row.jumlahUnit ?? row.jumlah ?? 1}
+- Tanggal Pengembalian: ${dateLabel(dueDate)}
+
+Mohon segera mengembalikan barang tersebut atau menghubungi pengelola jika terdapat kendala.
+
+Terima kasih atas perhatian dan kerja samanya 🙏`;
+}
+
+function isLateReturn(row) {
+  const status = String(row.status || '').toLowerCase();
+  return status === String(STATUS_PEMINJAMAN.TERLAMBAT).toLowerCase() || status === 'terlambat';
 }
 
 function organizationName(row) {
@@ -247,6 +289,11 @@ function renderReturnActions(row, sizeClass = 'h-8 w-8') {
   const baseClass = `inline-flex ${sizeClass} shrink-0 items-center justify-center rounded-xl transition-colors active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`;
   return `<div class="flex items-center justify-center gap-0" role="group" aria-label="Aksi pengembalian">
     <button type="button" data-action="detail" data-id="${escapeHtml(id)}" title="Lihat detail" aria-label="Lihat detail" class="${baseClass} text-slate-400 hover:bg-slate-100 hover:text-slate-700">${renderIcon('Info', 'h-4 w-4')}</button>
+    ${
+      isLateReturn(row)
+        ? `<button type="button" data-action="send-whatsapp-reminder" data-id="${escapeHtml(id)}" title="Kirim pengingat WhatsApp" aria-label="Kirim pengingat WhatsApp" class="${baseClass} text-slate-400 hover:bg-slate-100 hover:text-slate-700">${renderIcon('Send', 'h-4 w-4')}</button>`
+        : ''
+    }
     ${
       isPendingReturn(row)
         ? `<button type="button" data-action="confirm" data-id="${escapeHtml(id)}" title="Setujui pengembalian" aria-label="Setujui pengembalian" class="${baseClass} text-green-600 hover:bg-green-50">${renderIcon('CircleCheck', 'h-4 w-4')}</button>
@@ -435,6 +482,43 @@ function renderModal() {
   const isTerlambat = row.status === STATUS_PEMINJAMAN.TERLAMBAT || String(row.status).toLowerCase() === 'terlambat';
   const isDikembalikan = row.status === STATUS_PEMINJAMAN.DIKEMBALIKAN || String(row.status).toLowerCase() === 'dikembalikan' || String(row.status).toLowerCase() === 'selesai';
   const daysLate = getDaysLate(row);
+
+  if (activeDialog === 'whatsapp-reminder') {
+    const rawWhatsapp = personWhatsapp(row);
+    const phoneNumber = whatsappInternationalNumber(rawWhatsapp);
+    const message = buildLateReminderMessage(row);
+    return `<div class="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/40 p-4 backdrop-blur-sm" data-modal-backdrop>
+      <section role="dialog" aria-modal="true" aria-labelledby="late-reminder-title" class="pd-pop-in max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl bg-white p-5 shadow-2xl sm:p-6">
+        <h2 id="late-reminder-title" class="text-lg font-semibold text-slate-900">Detail Pengembalian</h2>
+        <div class="mt-4 space-y-3">
+          <div>
+            <p class="mb-1.5 text-xs font-semibold text-slate-700">Nama Pengguna</p>
+            <p class="px-2 py-1.5 text-xs text-slate-800">${escapeHtml(name)}</p>
+          </div>
+          <div>
+            <p class="mb-1.5 text-xs font-semibold text-slate-700">NIM</p>
+            <p class="px-2 py-1.5 text-xs text-slate-800">${escapeHtml(personNim(row))}</p>
+          </div>
+          <div>
+            <p class="mb-1.5 text-xs font-semibold text-slate-700">Nomor Whatsapp</p>
+            <input type="text" readonly aria-label="Nomor WhatsApp" value="${escapeHtml(rawWhatsapp || 'Belum tersedia')}" class="w-full rounded-lg border border-slate-100 bg-white px-3 py-2 text-xs text-slate-800">
+          </div>
+          <div>
+            <p class="mb-1.5 text-xs font-semibold text-slate-700">Pesan</p>
+            <div class="max-h-56 overflow-y-auto rounded-xl bg-slate-50 p-3 text-xs leading-relaxed text-slate-800 whitespace-pre-line">${escapeHtml(message)}</div>
+          </div>
+          ${whatsappFeedback ? `<p role="status" aria-live="polite" class="text-xs ${whatsappCopied ? 'text-emerald-700' : 'text-rose-600'}">${escapeHtml(whatsappFeedback)}</p>` : ''}
+        </div>
+        <div class="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-4">
+          <button type="button" data-action="close-modal" class="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50">Tutup</button>
+          <div class="flex items-center gap-2">
+            <button type="button" data-action="copy-whatsapp-reminder" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50">${whatsappCopied ? 'Tersalin!' : 'Salin Pesan'}</button>
+            <button type="button" data-action="open-whatsapp-reminder" ${phoneNumber ? '' : 'disabled'} class="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50">Kirim Pesan</button>
+          </div>
+        </div>
+      </section>
+    </div>`;
+  }
 
   // 1. Detail Pengembalian — mengikuti ukuran dan tipografi Detail Peminjaman.
   if (activeDialog === 'detail') {
@@ -801,6 +885,8 @@ export async function mount(root) {
   lateTooltipVisible = false;
   modalRow = null;
   activeDialog = null;
+  whatsappCopied = false;
+  whatsappFeedback = '';
   formData = {
     tanggalPengembalian: '',
     sanksi: '',
@@ -848,6 +934,8 @@ export async function mount(root) {
       hideLateTooltip();
       modalRow = null;
       activeDialog = null;
+      whatsappCopied = false;
+      whatsappFeedback = '';
       refresh();
       return;
     }
@@ -862,6 +950,50 @@ export async function mount(root) {
       modalRow = rows.find((row) => String(row.id || row.idPeminjaman) === String(id)) || null;
       activeDialog = 'detail';
       refresh();
+      return;
+    }
+
+    if (action === 'send-whatsapp-reminder') {
+      modalRow = rows.find((row) => String(row.id || row.idPeminjaman) === String(id)) || null;
+      if (!modalRow || !isLateReturn(modalRow)) return;
+      whatsappCopied = false;
+      whatsappFeedback = '';
+      activeDialog = 'whatsapp-reminder';
+      refresh();
+      return;
+    }
+
+    if (action === 'copy-whatsapp-reminder') {
+      if (!modalRow) return;
+      try {
+        await globalThis.navigator.clipboard.writeText(buildLateReminderMessage(modalRow));
+        whatsappCopied = true;
+        whatsappFeedback = 'Pesan berhasil disalin.';
+      } catch (error) {
+        whatsappCopied = false;
+        whatsappFeedback = error?.message || 'Pesan tidak dapat disalin. Periksa izin clipboard browser.';
+      }
+      refresh();
+      return;
+    }
+
+    if (action === 'open-whatsapp-reminder') {
+      if (!modalRow) return;
+      const phoneNumber = whatsappInternationalNumber(personWhatsapp(modalRow));
+      if (!phoneNumber) {
+        whatsappFeedback = 'Nomor WhatsApp peminjam belum tersedia.';
+        whatsappCopied = false;
+        refresh();
+        return;
+      }
+      const url = `https://wa.me/${phoneNumber}?text=${encodeURIComponent(buildLateReminderMessage(modalRow))}`;
+      try {
+        globalThis.window.open(url, '_blank', 'noopener,noreferrer');
+      } catch (error) {
+        whatsappFeedback = error?.message || 'WhatsApp tidak dapat dibuka dari browser ini.';
+        whatsappCopied = false;
+        refresh();
+      }
       return;
     }
 
@@ -993,6 +1125,8 @@ export async function mount(root) {
     if (action === 'confirm-cancel-return') {
       modalRow = null;
       activeDialog = null;
+      whatsappCopied = false;
+      whatsappFeedback = '';
       refresh();
       return;
     }

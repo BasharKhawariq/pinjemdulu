@@ -141,25 +141,25 @@ function renderSummaryCards() {
   const stats = computeStats();
   const cards = [
     {
-      label: 'Disetujui',
+      label: 'Peminjaman Disetujui',
       value: stats.disetujui,
       icon: 'CheckCircle2',
       iconBoxClass: 'bg-emerald-100 text-emerald-600',
     },
     {
-      label: 'Ditolak',
+      label: 'Peminjaman Ditolak',
       value: stats.ditolak,
       icon: 'XCircle',
       iconBoxClass: 'bg-rose-200 text-rose-700',
     },
     {
-      label: 'Dikembalikan',
+      label: 'Peminjaman Dikembalikan',
       value: stats.dikembalikan,
       icon: 'Inbox',
       iconBoxClass: 'bg-teal-100 text-teal-700',
     },
     {
-      label: 'Terlambat',
+      label: 'Peminjaman Terlambat',
       value: stats.terlambat,
       icon: 'AlarmClock',
       iconBoxClass: 'bg-rose-100 text-rose-600',
@@ -456,7 +456,7 @@ function renderDashboardContent(ctx = {}) {
 
   return `
     <section class="min-h-[calc(100dvh-112px)] rounded-none bg-background -m-4 p-4 sm:-m-7 sm:p-7">
-      <div class="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_240px] xl:grid-cols-[1fr_256px]">
+      <div class="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_220px]">
         <div class="flex flex-col justify-between">
           <div>
             <h1 class="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">

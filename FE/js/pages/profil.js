@@ -6,20 +6,22 @@ import { escapeHtml } from '../ui/html.js';
 import { renderIcon, renderWhatsappFlag } from '../ui/icons.js';
 import { ROLES } from '../lib/constants.js';
 import { renderModal as renderModalComponent } from '../ui/modal.js';
-import { ubahPassword, ubahWhatsapp, cekPassword } from '../services/auth.js';
+import { ubahNama, ubahPassword, ubahWhatsapp, cekPassword } from '../services/auth.js';
 import { renderOrganisasiLogo } from '../ui/organisasi-badge.js';
 
 let rootElement = null;
 let clickHandler = null;
 let submitHandler = null;
 let inputHandler = null;
-let modalMode = null; // 'password-form', 'password-cancel', 'password-confirm', 'password-success', 'wa-form', 'wa-confirm', 'wa-success'
+let modalMode = null; // 'password-form', 'password-cancel', 'password-confirm', 'password-success', 'wa-form', 'wa-confirm', 'wa-success', 'nama-form', 'nama-confirm', 'nama-success'
 let passwordError = '';
 let whatsappError = '';
+let namaError = '';
 let pendingPasswordLama = '';
 let pendingPasswordBaru = '';
 let pendingKonfirmasiPassword = '';
 let pendingWhatsapp = '';
+let pendingNama = '';
 
 function organizationOf(user) {
   return (
@@ -209,6 +211,75 @@ function renderModals(user) {
     }).toString();
   }
 
+  // 8. Edit Nama Form
+  if (modalMode === 'nama-form') {
+    const currentNama = user?.nama || user?.namaPengguna || '';
+    return `
+      <div class="pd-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs">
+        <section role="dialog" aria-modal="true" aria-labelledby="modal-nama-title" class="pd-modal-panel relative w-full max-w-md rounded-2xl bg-white p-7 shadow-xl">
+          <div class="mb-4 flex flex-col items-center text-center">
+            <div class="flex h-16 w-16 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-800 shadow-xs">
+              ${renderIcon('Pencil', 'h-6 w-6')}
+            </div>
+            <h3 id="modal-nama-title" class="mt-4 text-lg font-semibold text-slate-900">Ubah Nama Pengguna</h3>
+            <p class="mt-1 text-xs text-slate-500">Perubahan nama berlaku di seluruh keanggotaan OKI Anda.</p>
+          </div>
+          <form id="nama-form" class="space-y-4">
+            <div>
+              <label for="edit-nama-pengguna" class="block text-xs font-medium text-slate-500">Nama Pengguna<span class="text-rose-500">*</span></label>
+              <input
+                id="edit-nama-pengguna"
+                name="namaPengguna"
+                type="text"
+                maxlength="100"
+                value="${escapeHtml(currentNama)}"
+                placeholder="Masukkan nama lengkap"
+                required
+                class="mt-1.5 h-11 w-full rounded-xl border border-slate-200 px-3 text-sm text-slate-800 outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+              />
+              <p id="nama-form-error" class="mt-1 text-xs text-rose-600 ${namaError ? '' : 'hidden'}">${escapeHtml(namaError)}</p>
+            </div>
+            <div class="flex items-center justify-end gap-3 pt-3">
+              <button type="button" data-action="close-modal"
+                class="inline-flex h-10 w-[108px] items-center justify-center rounded-xl border border-slate-200 bg-white px-6 text-sm font-semibold text-slate-600 transition-colors button-hover-soft-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Batal
+              </button>
+              <button type="submit"
+                class="inline-flex h-10 w-[108px] items-center justify-center rounded-xl bg-primary px-6 text-sm font-semibold text-primary-foreground shadow-sm transition-colors button-hover-soft-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                Edit
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+    `;
+  }
+
+  // 9. Edit Nama Confirm
+  if (modalMode === 'nama-confirm') {
+    return renderModalComponent({
+      id: 'modal-nama-confirm',
+      title: 'Simpan Perubahan Nama?',
+      description: `Nama pengguna akan diubah menjadi "${pendingNama}". Perubahan berlaku di seluruh OKI akun Anda.`,
+      variant: 'send',
+      actions: [
+        { label: 'Kembali', action: 'back-nama-form', variant: 'outline', className: 'w-1/2 rounded-xl button-hover-soft-neutral' },
+        { label: 'Simpan', action: 'confirm-nama', className: 'w-1/2 rounded-xl bg-primary text-primary-foreground button-hover-soft-primary' },
+      ],
+    }).toString();
+  }
+
+  // 10. Edit Nama Success
+  if (modalMode === 'nama-success') {
+    return renderModalComponent({
+      id: 'modal-nama-success',
+      title: 'Nama Pengguna berhasil diubah!',
+      description: 'Nama pengguna Anda telah diperbarui di seluruh keanggotaan OKI.',
+      variant: 'success',
+      actions: [{ label: 'Kembali', action: 'close-modal', className: 'w-full rounded-xl bg-primary text-primary-foreground button-hover-soft-neutral' }],
+    }).toString();
+  }
+
   return '';
 }
 
@@ -241,11 +312,11 @@ export function render(ctx = {}) {
       </div>
 
       <div class="pd-rise-in relative z-10 -mt-12 flex items-center gap-4 px-7 sm:px-10">
-        <div class="flex h-24 w-24 shrink-0 items-center justify-center rounded-full border-4 border-white bg-blue-500 text-3xl font-semibold text-white shadow-md">
+        <div data-profil-initials class="flex h-24 w-24 shrink-0 items-center justify-center rounded-full border-4 border-white bg-blue-500 text-3xl font-semibold text-white shadow-md">
           ${escapeHtml(initials)}
         </div>
         <div class="min-w-0 mt-12">
-          <h2 class="truncate text-xl font-semibold tracking-tight text-slate-900">${escapeHtml(name)}</h2>
+          <h2 data-profil-name class="truncate text-xl font-semibold tracking-tight text-slate-900">${escapeHtml(name)}</h2>
           <div class="mt-0.5 flex flex-wrap items-center gap-2 text-[13px] text-slate-500 sm:text-sm">
             <span>${escapeHtml(user.nim || '—')}</span><span class="text-slate-300">•</span>${organizationBadge(organization, logoUrl)}<span>${escapeHtml(organization)}</span>
           </div>
@@ -256,10 +327,41 @@ export function render(ctx = {}) {
       <article class="pd-rise-in mt-9 rounded-2xl bg-white p-7 shadow-sm transition-shadow duration-200 hover:shadow-md sm:p-8" style="animation-delay:60ms">
         <h3 class="text-xl font-semibold tracking-tight text-slate-900">Identitas Pengguna</h3>
         <dl class="mt-5 space-y-5">
-          ${field('Nama', escapeHtml(name))}
+          <div class="flex items-center justify-between gap-3">
+            <div class="grid flex-1 gap-1.5 sm:grid-cols-[230px_1fr] sm:items-center">
+              <dt class="text-base font-medium text-slate-500">Nama</dt>
+              <dd class="text-base font-medium text-slate-800" data-nama-display>${escapeHtml(name)}</dd>
+            </div>
+            <button
+              type="button"
+              data-action="open-nama-modal"
+              aria-label="Edit Nama Pengguna"
+              title="Edit Nama Pengguna"
+              class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-400 transition-colors hover:bg-slate-50 hover:text-slate-600 active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              ${renderIcon('Pencil', 'h-4 w-4')}
+            </button>
+          </div>
           ${field('NIM', escapeHtml(user.nim || '—'))}
           ${field('Organisasi', `<span class="inline-flex items-center gap-2">${organizationBadge(organization, logoUrl)}${escapeHtml(organization)}</span>`)}
           ${field('Role', `<span class="inline-flex rounded-lg bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">${escapeHtml(roleLabel(user))}</span>`)}
+          ${
+            Array.isArray(user.organisasiList) && user.organisasiList.length > 1
+              ? field(
+                  'Keanggotaan OKI',
+                  `<div class="flex flex-wrap gap-2">${user.organisasiList
+                    .map((org) => {
+                      const isCurrent =
+                        (user.idOrganisasi != null && String(org.idOrganisasi) === String(user.idOrganisasi)) ||
+                        org.isActive === true;
+                      const orgName = org.singkatan || org.namaOrganisasi || `OKI ${org.idOrganisasi}`;
+                      const orgRole = roleLabel({ role: org.role });
+                      return `<span class="inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium ${isCurrent ? 'border-green-200 bg-green-50 text-green-800' : 'border-slate-200 bg-slate-50 text-slate-700'}">${organizationBadge(orgName, org.logoUrl)}<span>${escapeHtml(orgName)}</span><span class="text-slate-400">•</span><span>${escapeHtml(orgRole)}</span>${isCurrent ? '<span class="ml-0.5 rounded-md bg-green-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">Aktif</span>' : ''}</span>`;
+                    })
+                    .join('')}</div>`
+                )
+              : ''
+          }
         </dl>
       </article>
 
@@ -308,12 +410,21 @@ export function mount(root, ctx = {}) {
 
   // Perbarui hanya host modal agar konten halaman tidak dibangun ulang
   // (mencegah animasi pd-page-in/pd-rise-in diputar ulang sehingga tidak ada kedip).
-  const syncModals = ({ syncWaDisplay = false } = {}) => {
+  const syncModals = ({ syncWaDisplay = false, syncNamaDisplay = false } = {}) => {
     const host = rootElement?.querySelector('[data-modal-host]');
     if (host) host.innerHTML = renderModals(ctx.user);
     if (syncWaDisplay) {
       const display = rootElement?.querySelector('[data-wa-display]');
       if (display) display.textContent = formatWaDisplay(ctx.user?.noWhatsapp || ctx.user?.no_whatsapp);
+    }
+    if (syncNamaDisplay) {
+      const nextNama = ctx.user?.nama || ctx.user?.namaPengguna || 'Pengguna';
+      const namaDisplay = rootElement?.querySelector('[data-nama-display]');
+      const profilName = rootElement?.querySelector('[data-profil-name]');
+      const profilInitials = rootElement?.querySelector('[data-profil-initials]');
+      if (namaDisplay) namaDisplay.textContent = nextNama;
+      if (profilName) profilName.textContent = nextNama;
+      if (profilInitials) profilInitials.textContent = getInitials(nextNama) || 'PD';
     }
   };
 
@@ -364,10 +475,32 @@ export function mount(root, ctx = {}) {
         whatsappError = err?.message || 'Gagal mengubah nomor WhatsApp.';
       }
       syncModals({ syncWaDisplay: true });
+    } else if (action === 'open-nama-modal') {
+      modalMode = 'nama-form';
+      namaError = '';
+      syncModals();
+    } else if (action === 'back-nama-form') {
+      modalMode = 'nama-form';
+      syncModals();
+    } else if (action === 'confirm-nama') {
+      try {
+        await ubahNama({ namaPengguna: pendingNama });
+        modalMode = 'nama-success';
+        namaError = '';
+        if (ctx.user) {
+          ctx.user.nama = pendingNama;
+          ctx.user.namaPengguna = pendingNama;
+        }
+      } catch (err) {
+        modalMode = 'nama-form';
+        namaError = err?.message || 'Gagal mengubah nama pengguna.';
+      }
+      syncModals({ syncNamaDisplay: true });
     } else if (action === 'close-modal' || action === 'close-password-modal') {
       modalMode = null;
       passwordError = '';
       whatsappError = '';
+      namaError = '';
       syncModals();
     } else if (action === 'toggle-password') {
       const input = rootElement.querySelector(`#${actionEl.dataset.target}`);
@@ -435,6 +568,30 @@ export function mount(root, ctx = {}) {
       whatsappError = '';
       modalMode = 'wa-confirm';
       syncModals();
+    } else if (event.target.id === 'nama-form') {
+      event.preventDefault();
+      const form = new FormData(event.target);
+      const nextNama = String(form.get('namaPengguna') || '').trim();
+      const currentNama = String(ctx.user?.nama || ctx.user?.namaPengguna || '').trim();
+      if (!nextNama) {
+        namaError = 'Nama pengguna wajib diisi.';
+        syncModals();
+        return;
+      }
+      if (nextNama.length > 100) {
+        namaError = 'Nama pengguna maksimal 100 karakter.';
+        syncModals();
+        return;
+      }
+      if (nextNama === currentNama) {
+        namaError = 'Nama pengguna baru tidak boleh sama dengan nama saat ini.';
+        syncModals();
+        return;
+      }
+      pendingNama = nextNama;
+      namaError = '';
+      modalMode = 'nama-confirm';
+      syncModals();
     }
   };
 
@@ -460,8 +617,10 @@ export function unmount() {
   modalMode = null;
   passwordError = '';
   whatsappError = '';
+  namaError = '';
   pendingPasswordLama = '';
   pendingPasswordBaru = '';
   pendingKonfirmasiPassword = '';
   pendingWhatsapp = '';
+  pendingNama = '';
 }

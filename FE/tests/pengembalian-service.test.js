@@ -22,6 +22,13 @@ test('ajukanPengembalian: barang sedang dipinjam berubah menjadi menunggu pengem
   assert.equal(result.status, STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN);
 });
 
+test('ajukanPengembalian: barang berstatus terlambat berubah menjadi menunggu pengembalian', async () => {
+  const row = await findByStatus(STATUS_PEMINJAMAN.TERLAMBAT);
+  assert.ok(row, 'data mock harus punya peminjaman berstatus terlambat');
+  const result = await ajukanPengembalian(row.id);
+  assert.equal(result.status, STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN);
+});
+
 test('ajukanPengembalian: ditolak 409 bila status bukan sedang dipinjam', async () => {
   const row = await findByStatus(STATUS_PEMINJAMAN.DIAJUKAN);
   await assert.rejects(() => ajukanPengembalian(row.id), (err) => err.status === 409 && err.code === 'BUKAN_SEDANG_DIPINJAM');

@@ -60,9 +60,15 @@ function getVisibleRows() {
   return { start, visible };
 }
 
+function isReturnableStatus(status) {
+  return status === 'ditolak' || status === 'terlambat' || status === STATUS_PEMINJAMAN.TERLAMBAT;
+}
+
 function renderActions(row, sizeClass = 'h-8 w-8') {
-  const again = row.status === 'ditolak'
-    ? `<button type="button" data-return-again="${escapeHtml(row.id)}" aria-label="Ajukan kembali pengembalian" title="Ajukan kembali pengembalian" class="mr-1 inline-flex ${sizeClass} items-center justify-center rounded-full text-emerald-600 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95">${renderIcon('CircleCheck', 'h-[18px] w-[18px]')}</button>`
+  const isTerlambat = row.status === 'terlambat' || row.status === STATUS_PEMINJAMAN.TERLAMBAT;
+  const actionLabel = isTerlambat ? 'Ajukan pengembalian' : 'Ajukan kembali pengembalian';
+  const again = isReturnableStatus(row.status)
+    ? `<button type="button" data-return-again="${escapeHtml(row.id)}" aria-label="${actionLabel}" title="${actionLabel}" class="mr-1 inline-flex ${sizeClass} items-center justify-center rounded-full text-emerald-600 transition hover:bg-emerald-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95">${renderIcon('CircleCheck', 'h-[18px] w-[18px]')}</button>`
     : '';
   return `${again}<button type="button" data-detail="${escapeHtml(row.id)}" aria-label="Lihat detail ${escapeHtml(row.namaBarang)}" title="Lihat detail" class="inline-flex ${sizeClass} items-center justify-center rounded-full text-slate-400 transition hover:bg-blue-50 hover:text-blue-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95">${renderIcon('Info', 'h-[17px] w-[17px]')}</button>`;
 }
@@ -242,6 +248,26 @@ function renderActionDialogs() {
   })}`;
 }
 
+function syncReturnDialogCopy(mode = 'ditolak') {
+  const isTerlambat = mode === 'terlambat';
+  const dialogConfirm = rootElement?.querySelector('#dialog-pengembalian-konfirmasi');
+  const dialogSukses = rootElement?.querySelector('#dialog-pengembalian-sukses');
+  const confirmTitle = dialogConfirm?.querySelector?.('#dialog-pengembalian-konfirmasi-title');
+  const successTitle = dialogSukses?.querySelector?.('#dialog-pengembalian-sukses-title');
+  const successDesc = dialogSukses?.querySelector?.('p.text-slate-500');
+  if (confirmTitle) {
+    confirmTitle.textContent = isTerlambat ? 'Ajukan Pengembalian?' : 'Ajukan Kembali Pengembalian?';
+  }
+  if (successTitle) {
+    successTitle.textContent = isTerlambat ? 'Pengembalian Berhasil Dikirim!' : 'Pengembalian Berhasil Dikirim Kembali!';
+  }
+  if (successDesc) {
+    successDesc.textContent = isTerlambat
+      ? 'Anda telah berhasil mengirimkan pengajuan pengembalian.'
+      : 'Anda telah berhasil mengirimkan kembali pengajuan pengembalian.';
+  }
+}
+
 function syncReturnConfirmDialogUi(submitting, errorMessage = '') {
   const dialogConfirm = rootElement?.querySelector('#dialog-pengembalian-konfirmasi');
   if (!dialogConfirm) return;
@@ -347,8 +373,11 @@ export async function mount(root, ctx = {}) {
       if (s === STATUS_PEMINJAMAN.DIKEMBALIKAN || s === 'selesai' || s === 'dikembalikan') tabKey = 'dikembalikan';
       if (s === STATUS_PEMINJAMAN.TERLAMBAT || s === 'terlambat') tabKey = 'terlambat';
       if (s === STATUS_PEMINJAMAN.DITOLAK || s === 'ditolak') tabKey = 'ditolak';
+      const rowId = isMockEnabled()
+        ? String(p.id || p.idPengembalian || p.idPeminjaman)
+        : (p.idPengembalian != null ? `kembali-${p.idPengembalian}` : `pinjam-${p.idPeminjaman || p.id}`);
       return {
-        id: String(p.id || p.idPengembalian || p.idPeminjaman),
+        id: rowId,
         idPengembalian: p.idPengembalian,
         idPeminjaman: p.idPeminjaman,
         namaBarang: p.inventaris?.namaBarang || p.barang?.namaBarang || p.namaBarang,
@@ -393,7 +422,10 @@ export async function mount(root, ctx = {}) {
     const returnAgain = event.target.closest('[data-return-again]');
     if (returnAgain) {
       if (actionDialog?.submitting) return;
-      actionDialog = { type: 'confirm', id: returnAgain.dataset.returnAgain, submitting: false };
+      const targetRow = DEMO_ROWS.find((row) => row.id === returnAgain.dataset.returnAgain);
+      const mode = targetRow?.status === 'terlambat' ? 'terlambat' : 'ditolak';
+      actionDialog = { type: 'confirm', id: returnAgain.dataset.returnAgain, mode, submitting: false };
+      syncReturnDialogCopy(mode);
       syncReturnConfirmDialogUi(false, '');
       const dialogConfirm = rootElement?.querySelector('#dialog-pengembalian-konfirmasi');
       if (dialogConfirm && !dialogConfirm.open) {
@@ -423,16 +455,23 @@ export async function mount(root, ctx = {}) {
       const target = DEMO_ROWS.find((row) => row.id === actionDialog?.id);
       if (!target) return;
       actionDialog.submitting = true;
+      const mode = actionDialog.mode || (target.status === 'terlambat' ? 'terlambat' : 'ditolak');
       syncReturnConfirmDialogUi(true, '');
       try {
+        let res = null;
         if (!isMockEnabled() && target.idPengembalian) {
-          await ajukanUlangPengembalian(target.idPengembalian);
+          res = await ajukanUlangPengembalian(target.idPengembalian);
         } else {
-          await ajukanPengembalian(target.idPeminjaman || target.id);
+          res = await ajukanPengembalian(target.idPeminjaman || target.id);
+        }
+        if (res?.idPengembalian) {
+          target.idPengembalian = res.idPengembalian;
         }
         target.status = 'menunggu';
         target.tanggalDikembalikan = null;
-        actionDialog = { type: 'success', submitting: false };
+        target.alasanPenolakan = null;
+        actionDialog = { type: 'success', mode, submitting: false };
+        syncReturnDialogCopy(mode);
         refreshTable();
         if (dialogSuksesEl && !dialogSuksesEl.open) {
           dialogSuksesEl.showModal?.();
@@ -443,7 +482,10 @@ export async function mount(root, ctx = {}) {
         syncReturnConfirmDialogUi(false, '');
       } catch (err) {
         if (actionDialog) actionDialog.submitting = false;
-        syncReturnConfirmDialogUi(false, err?.message || 'Gagal mengajukan kembali pengembalian.');
+        const fallbackMsg = mode === 'terlambat'
+          ? 'Gagal mengajukan pengembalian.'
+          : 'Gagal mengajukan kembali pengembalian.';
+        syncReturnConfirmDialogUi(false, err?.message || fallbackMsg);
       }
       return;
     }

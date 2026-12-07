@@ -3,6 +3,7 @@ import {
   getUsers,
   updateMockUser,
   addMockUser,
+  cekNimPengguna,
   getRequestPasswordList,
   getRequestPasswordDetail,
   prosesRequestPassword,
@@ -18,7 +19,7 @@ import { buttonClass, selectClass } from '../ui/classes.js';
 import { renderOrganisasiLogo } from '../ui/organisasi-badge.js';
 import { renderEmptyState } from '../ui/empty-state.js';
 import { renderPagination as renderSharedPagination } from '../ui/pagination.js';
-import { renderTableLoadingRow, renderContainerLoading } from '../ui/loading-state.js';
+import { renderTableLoadingRow, renderContainerLoading, renderSpinner } from '../ui/loading-state.js';
 import { formatTanggal } from '../lib/format.js';
 import { getUser } from '../state/session.js';
 
@@ -74,13 +75,166 @@ let pendingAddUser = null;
 let pendingEditUser = null;
 let userFormError = '';
 let nameFieldError = '';
+let nimFieldError = '';
 let waFieldError = '';
+let lastAddSuccessMessage = '';
+let nimCheckStatus = 'idle'; // 'idle' | 'loading' | 'found' | 'already_in_oki' | 'not_found' | 'error'
+let nimCheckData = null;
+let nimCheckError = '';
+let lastCheckedNim = '';
+let nimWasAutofilled = false;
+let nimCheckSeq = 0;
+let nimCheckAbortController = null;
+let nimCheckPromise = null;
 
 let rootElement = null;
 let clickHandler = null;
 let inputHandler = null;
 let submitHandler = null;
 let changeHandler = null;
+let focusoutHandler = null;
+
+export function validateNim12(rawValue) {
+  const val = String(rawValue ?? '').trim();
+  if (!val) return 'NIM wajib diisi.';
+  if (!/^\d+$/.test(val)) return 'NIM harus berupa 12 digit angka (tidak boleh lebih atau kurang).';
+  if (val.length !== 12) return 'NIM harus tepat 12 digit angka (tidak boleh lebih atau kurang).';
+  return '';
+}
+
+function getActivePjOrgName() {
+  const currentUser = getUser();
+  return (
+    currentUser?.organisasi?.singkatan ||
+    currentUser?.organisasi?.namaOrganisasi ||
+    currentUser?.organisasi?.nama ||
+    (typeof currentUser?.organisasi === 'string' ? currentUser.organisasi : null) ||
+    currentUser?.displayOrganization ||
+    ''
+  );
+}
+
+function resetNimCheckState() {
+  nimCheckSeq += 1;
+  if (nimCheckAbortController) {
+    try {
+      nimCheckAbortController.abort();
+    } catch {}
+    nimCheckAbortController = null;
+  }
+  nimCheckPromise = null;
+  nimCheckStatus = 'idle';
+  nimCheckData = null;
+  nimCheckError = '';
+  nimFieldError = '';
+  lastCheckedNim = '';
+  nimWasAutofilled = false;
+}
+
+function renderOkiBadgesMarkup(okiList = []) {
+  if (!Array.isArray(okiList) || okiList.length === 0) return '';
+  return okiList
+    .map((org) => {
+      const shortName = org.singkatan || org.namaOrganisasi || `OKI ${org.idOrganisasi ?? ''}`;
+      const isPjRole = org.role === ROLES.PENANGGUNG_JAWAB || org.role === 'Penanggung Jawab';
+      const roleText = isPjRole ? 'Penanggung Jawab' : 'Peminjam';
+      const isInactive = org.statusAktif === false;
+      const logo = renderOrganisasiLogo(shortName, org.logoUrl || null, 'h-4 w-4');
+      return `
+        <span class="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 shadow-xs">
+          ${logo}
+          <span class="font-semibold text-slate-800">${escapeHtml(shortName)}</span>
+          <span class="text-slate-300">•</span>
+          <span>${escapeHtml(roleText)}</span>
+          ${isInactive ? '<span class="rounded-md bg-rose-50 px-1.5 py-0.5 text-[10px] font-semibold text-rose-600">Nonaktif</span>' : ''}
+        </span>
+      `;
+    })
+    .join('');
+}
+
+function renderAddNimCheckBanner(editing = false) {
+  if (editing) return '';
+
+  if (nimCheckStatus === 'loading') {
+    return `
+      <div class="pd-fade-in mt-2.5 rounded-2xl border border-slate-200 bg-slate-50/90 p-3.5" role="status" aria-live="polite">
+        <div class="flex items-center gap-2.5 text-xs font-medium text-slate-700">
+          ${renderSpinner({ size: 'h-4 w-4', color: 'text-primary' })}
+          <span>Memeriksa NIM di database dan mencari keanggotaan OKI lain...</span>
+        </div>
+        <div class="mt-2.5 space-y-2 animate-pulse" aria-hidden="true">
+          <div class="h-2.5 w-3/4 rounded-full bg-slate-200/80"></div>
+          <div class="h-2.5 w-1/2 rounded-full bg-slate-200/60"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  if (nimCheckStatus === 'already_in_oki') {
+    const statusInfo = nimCheckData?.statusDiOkiIni;
+    const roleText = statusInfo?.role === 'Penanggung Jawab' || statusInfo?.role === ROLES.PENANGGUNG_JAWAB
+      ? 'Penanggung Jawab'
+      : 'Peminjam';
+    const aktifText = statusInfo?.statusAktif === false ? ' • Nonaktif' : '';
+    const otherBadges = renderOkiBadgesMarkup(nimCheckData?.okiLain || []);
+    return `
+      <div class="pd-fade-in mt-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900" role="alert">
+        <p class="font-semibold">NIM sudah terdaftar di OKI Anda (${escapeHtml(roleText)}${escapeHtml(aktifText)}).</p>
+        <p class="mt-0.5 text-amber-800">Anda tidak perlu menambahkan ulang NIM ini. Ubah role atau status melalui daftar pengguna.</p>
+        ${
+          otherBadges
+            ? `<div class="mt-2.5"><p class="text-[11px] font-semibold uppercase tracking-wide text-amber-800">Terdaftar juga di OKI Lain</p><div class="mt-1.5 flex flex-wrap gap-1.5">${otherBadges}</div></div>`
+            : ''
+        }
+      </div>
+    `;
+  }
+
+  if (nimCheckStatus === 'found') {
+    const okiList = nimCheckData?.okiLain || [];
+    const badges = renderOkiBadgesMarkup(okiList);
+    return `
+      <div class="pd-fade-in mt-2.5 rounded-2xl border border-green-200 bg-green-500/80 p-3.5 text-xs text-green-900" role="status" aria-live="polite">
+        <p class="font-semibold">Akun Sudah Terdaftar di Database !</p>
+        <p class="mt-0.5 text-green-800">Nama Pengguna dan Nomor WhatsApp diisi otomatis dari profil terdaftar dan tidak dapat diubah di sini.</p>
+        ${
+          badges
+            ? `<div class="mt-2.5"><p class="text-[11px] font-semibold uppercase tracking-wide text-green-800">Terdaftar di OKI Lain</p><div class="mt-1.5 flex flex-wrap gap-1.5">${badges}</div></div>`
+            : '<p class="mt-2 text-[11px] text-green-700">Belum terhubung dengan OKI aktif lain.</p>'
+        }
+      </div>
+    `;
+  }
+
+  if (nimCheckStatus === 'not_found') {
+    return `
+      <div class="pd-fade-in mt-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs text-emerald-800" role="status" aria-live="polite">
+        NIM belum terdaftar di sistem. Silakan lengkapi Nama Pengguna dan Nomor WhatsApp untuk akun baru.
+      </div>
+    `;
+  }
+
+  if (nimCheckStatus === 'error') {
+    return `
+      <div class="pd-fade-in mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700" role="alert">
+        <span>Gagal memeriksa NIM otomatis${nimCheckError ? `: ${escapeHtml(nimCheckError)}` : ''}. Anda dapat mengisi form manual atau coba lagi.</span>
+        <button type="button" data-action="retry-cek-nim" class="shrink-0 font-semibold underline hover:text-rose-900">Coba Lagi</button>
+      </div>
+    `;
+  }
+
+  const idleNim = String(selectedUser?.nim || '').replace(/\D/g, '');
+  if (idleNim.length > 0 && idleNim.length < 12) {
+    return `
+      <p class="mt-2 text-xs font-medium text-amber-600">Kurang ${12 - idleNim.length} digit lagi — NIM harus tepat 12 digit angka (tidak bisa lebih atau kurang).</p>
+    `;
+  }
+
+  return `
+    <p class="mt-2 text-xs text-slate-400">NIM wajib tepat 12 digit angka (tidak bisa lebih atau kurang).</p>
+  `;
+}
 
 function nameOf(user) {
   return user?.nama || user?.namaPengguna || 'Pengguna';
@@ -716,10 +870,13 @@ function renderModal() {
   }
 
   if (modalMode === 'add-confirm') {
+    const isLinking = nimCheckStatus === 'found';
     return renderModalComponent({
       id: 'modal-add-user-confirm',
-      title: 'Tambah Data Pengguna ?',
-      description: 'Periksa kembali data pengajuan yang akan anda kirim',
+      title: isLinking ? 'Tautkan Pengguna ke OKI Ini?' : 'Tambah Data Pengguna ?',
+      description: isLinking
+        ? `NIM ${selectedUser?.nim || ''} akan ditautkan ke OKI ini menggunakan profil ${selectedUser?.nama || selectedUser?.namaPengguna || 'terdaftar'}.`
+        : 'Periksa kembali data pengajuan yang akan anda kirim',
       variant: 'send',
       actions: [
         {
@@ -741,7 +898,7 @@ function renderModal() {
     return renderModalComponent({
       id: 'modal-add-user-success',
       title: 'Tambah Data Berhasil!',
-      description: 'Berhasil menambah data pengguna',
+      description: lastAddSuccessMessage || 'Berhasil menambah data pengguna',
       variant: 'success',
       actions: [{
         label: 'Kembali',
@@ -780,6 +937,9 @@ function renderModal() {
   const currentRole = u?.role ? normalizeRole(u.role) : ROLES.PEMINJAM;
   const isPeminjam = currentRole === ROLES.PEMINJAM;
   const isPj = currentRole === ROLES.PENANGGUNG_JAWAB;
+  // Saat mengedit akun sendiri, role dikunci agar pengguna tidak menurunkan/menaikkan
+  // hak aksesnya sendiri.
+  const isSelfEdit = editing && isSelfUser(u);
 
   const currentUser = getUser();
   const pjOrg =
@@ -791,33 +951,86 @@ function renderModal() {
     'HMTI';
   const selectedOrg = editing ? organizationOf(u) : (u?.displayOrganization || pjOrg);
 
+  const isCheckingNim = !editing && nimCheckStatus === 'loading';
+  const isAutofillLocked = !editing && (nimCheckStatus === 'found' || nimCheckStatus === 'already_in_oki');
+  const lockIdentityFields = editing || isCheckingNim || isAutofillLocked;
+  const disableAddSubmit = !editing && (isCheckingNim || nimCheckStatus === 'already_in_oki');
+  const nimDisplayValue = String(u.nim || '');
+  const namaDisplayValue = u.nama || u.namaPengguna || '';
+
+  const nimFieldMarkup = `
+    <div>
+      <div class="mb-2 flex items-center justify-between">
+        <label class="text-sm font-medium text-slate-900">NIM${editing ? '' : '<span class="ml-0.5 text-rose-500">*</span>'}</label>
+        <span id="nim-digit-counter" class="text-xs ${nimDisplayValue.length === 12 ? 'font-semibold text-emerald-600' : 'font-medium text-slate-400'}">${nimDisplayValue.length}/12</span>
+      </div>
+      <div class="relative">
+        <input name="nim" type="text" inputmode="numeric" minlength="12" maxlength="12" pattern="[0-9]{12}" ${editing ? 'disabled aria-readonly="true"' : 'required aria-required="true"'} value="${escapeHtml(nimDisplayValue)}" placeholder="Masukkan tepat 12 digit NIM" class="w-full rounded-2xl border border-slate-100 px-4 py-3.5 text-sm font-medium placeholder:text-slate-400 outline-none transition focus:border-slate-300 focus:ring-2 focus:ring-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ${editing ? 'cursor-not-allowed bg-slate-50 text-slate-500' : 'bg-white pr-28 text-slate-800'}" />
+        <span id="nim-input-loader" class="${isCheckingNim ? 'flex' : 'hidden'} pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 items-center gap-1.5 rounded-lg bg-slate-50 px-2 py-1 text-[11px] font-medium text-primary" role="status" aria-live="polite">
+          ${renderSpinner({ size: 'h-3.5 w-3.5', color: 'text-primary' })}
+          <span>Mengecek...</span>
+        </span>
+      </div>
+      <p id="nim-field-error" class="mt-1.5 text-xs text-rose-500 ${nimFieldError ? '' : 'hidden'}">${escapeHtml(nimFieldError || 'NIM tidak valid')}</p>
+      ${editing ? '' : `<div id="nim-check-status">${renderAddNimCheckBanner(false)}</div>`}
+    </div>
+  `;
+
+  const namaFieldMarkup = `
+    <div>
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <label class="text-sm font-medium text-slate-900">Nama Pengguna${editing || isAutofillLocked ? '' : '<span class="ml-0.5 text-rose-500">*</span>'}</label>
+        <span id="nama-softloader" class="${isCheckingNim ? 'inline-flex' : 'hidden'} items-center gap-1.5 text-[11px] font-medium text-primary">
+          ${renderSpinner({ size: 'h-3 w-3', color: 'text-primary' })}
+          <span>Mengambil data...</span>
+        </span>
+        <span id="nama-autofill-tag" class="${isAutofillLocked ? 'inline-flex' : 'hidden'} rounded-md bg-green-50 px-2 py-0.5 text-[11px] font-medium text-green-700">Terisi otomatis</span>
+      </div>
+      <input name="nama" type="text" value="${escapeHtml(namaDisplayValue)}" ${lockIdentityFields ? 'disabled aria-readonly="true"' : ''} placeholder="${isCheckingNim ? 'Mengambil nama dari database...' : 'Nama Pengguna'}" class="w-full rounded-2xl border border-slate-100 px-4 py-3.5 text-sm font-medium placeholder:text-slate-400 outline-none transition focus:border-slate-300 focus:ring-2 focus:ring-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.03)] ${lockIdentityFields ? 'cursor-not-allowed bg-slate-50 text-slate-500' : 'bg-white text-slate-800'} ${isCheckingNim ? 'animate-pulse' : ''}" />
+      <p id="name-field-error" class="mt-1.5 text-xs text-rose-500 ${nameFieldError ? '' : 'hidden'}">${escapeHtml(nameFieldError)}</p>
+    </div>
+  `;
+
+  const waFieldMarkup = `
+    <div>
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <label class="text-sm font-medium text-slate-900">Nomor Whatsapp${editing || isAutofillLocked ? '' : '<span class="ml-0.5 text-rose-500">*</span>'}</label>
+        <span id="wa-softloader" class="${isCheckingNim ? 'inline-flex' : 'hidden'} items-center gap-1.5 text-[11px] font-medium text-primary">
+          ${renderSpinner({ size: 'h-3 w-3', color: 'text-primary' })}
+          <span>Mengambil data...</span>
+        </span>
+        <span id="wa-autofill-tag" class="${isAutofillLocked ? 'inline-flex' : 'hidden'} rounded-md bg-green-50 px-2 py-0.5 text-[11px] font-medium text-green-700">Terisi otomatis</span>
+      </div>
+      <div id="wa-input-wrapper" class="flex items-center overflow-hidden rounded-2xl border border-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.03)] focus-within:border-slate-300 focus-within:ring-2 focus-within:ring-slate-100 ${lockIdentityFields ? 'bg-slate-50' : 'bg-white'} ${isCheckingNim ? 'animate-pulse' : ''}">
+        <span class="inline-flex h-12 items-center border-r border-slate-100 bg-slate-50 px-4 text-sm font-medium text-slate-600">+62</span>
+        <input name="noWhatsapp" type="tel" ${lockIdentityFields ? '' : 'required aria-required="true"'} ${lockIdentityFields ? 'disabled aria-readonly="true"' : ''} value="${escapeHtml(formatNomorWa(u.noWhatsapp || u.no_whatsapp || ''))}" placeholder="${isCheckingNim ? 'Mengambil no. WA...' : '812-3456-7890'}" class="h-12 flex-1 border-0 border-none bg-transparent px-4 text-sm font-medium placeholder:text-slate-400 outline-none ring-0 shadow-none focus:border-0 focus:border-none focus:outline-none focus:ring-0 focus:shadow-none ${lockIdentityFields ? 'cursor-not-allowed text-slate-500' : 'text-slate-800'}" style="border: none !important; outline: none !important; box-shadow: none !important;" />
+        <span class="flex items-center justify-center pr-4" style="padding-right:16px;">${renderWhatsappFlag()}</span>
+      </div>
+      <p id="wa-field-error" class="mt-1.5 text-xs text-rose-500 ${waFieldError ? '' : 'hidden'}">${escapeHtml(waFieldError)}</p>
+    </div>
+  `;
+
   return `
     <div class="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/30 backdrop-blur-[2px] p-4 sm:p-6" data-modal-backdrop>
       <section role="dialog" aria-modal="true" aria-labelledby="user-form-title" class="pd-pop-in w-full max-w-xl max-h-[90dvh] overflow-y-auto rounded-3xl bg-white p-6 sm:p-8 shadow-2xl transition-all">
         <h2 id="user-form-title" class="text-xl font-semibold tracking-tight text-slate-900">${editing ? 'Edit Pengguna' : 'Tambah Pengguna'}</h2>
         <form id="user-form" novalidate class="mt-6 space-y-4">
-          <div>
-            <label class="mb-2 block text-sm font-medium text-slate-900">Nama Pengguna</label>
-            <input name="nama" type="text" value="${escapeHtml(u.nama || '')}" placeholder="Nama Pengguna" class="w-full rounded-2xl border border-slate-100 bg-white px-4 py-3.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-slate-300 focus:ring-2 focus:ring-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.03)]" />
-            <p id="name-field-error" class="mt-1.5 text-xs text-rose-500 ${nameFieldError ? '' : 'hidden'}">${escapeHtml(nameFieldError)}</p>
-          </div>
-          <div>
-            <div class="mb-2 flex items-center justify-between">
-              <label class="text-sm font-medium text-slate-900">NIM</label>
-              <span id="nim-digit-counter" class="text-xs ${((u.nim || '')).length === 12 ? 'font-semibold text-emerald-600' : 'font-medium text-slate-400'}">${((u.nim || '')).length}/12</span>
-            </div>
-            <input name="nim" type="text" inputmode="numeric" maxlength="12" value="${escapeHtml(u.nim || '')}" placeholder="NIM" class="w-full rounded-2xl border border-slate-100 bg-white px-4 py-3.5 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-slate-300 focus:ring-2 focus:ring-slate-100 shadow-[0_1px_3px_rgba(0,0,0,0.03)]" />
-            <p id="nim-field-error" class="mt-1.5 text-xs text-rose-500 hidden">NIM tidak valid</p>
-          </div>
-          <div>
-            <label class="mb-2 block text-sm font-medium text-slate-900">Nomor Whatsapp<span class="ml-0.5 text-rose-500">*</span></label>
-            <div class="flex items-center overflow-hidden rounded-2xl border border-slate-100 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.03)] focus-within:border-slate-300 focus-within:ring-2 focus-within:ring-slate-100">
-              <span class="inline-flex h-12 items-center border-r border-slate-100 bg-slate-50 px-4 text-sm font-medium text-slate-600">+62</span>
-              <input name="noWhatsapp" type="tel" required aria-required="true" value="${escapeHtml(formatNomorWa(u.noWhatsapp || u.no_whatsapp || ''))}" placeholder="812-3456-7890" class="h-12 flex-1 border-0 border-none bg-transparent px-4 text-sm font-medium text-slate-800 placeholder:text-slate-400 outline-none ring-0 shadow-none focus:border-0 focus:border-none focus:outline-none focus:ring-0 focus:shadow-none" style="border: none !important; outline: none !important; box-shadow: none !important;" />
-              <span class="flex items-center justify-center pr-4" style="padding-right:16px;">${renderWhatsappFlag()}</span>
-            </div>
-            <p id="wa-field-error" class="mt-1.5 text-xs text-rose-500 ${waFieldError ? '' : 'hidden'}">${escapeHtml(waFieldError)}</p>
-          </div>
+          ${
+            editing
+              ? `
+                <div class="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs text-slate-600">
+                  Nama, NIM, dan Nomor WhatsApp dikelola oleh pemilik akun di halaman Profil. PJ hanya dapat mengubah role pada OKI ini.
+                </div>
+                ${namaFieldMarkup}
+                ${nimFieldMarkup}
+                ${waFieldMarkup}
+              `
+              : `
+                ${nimFieldMarkup}
+                ${namaFieldMarkup}
+                ${waFieldMarkup}
+              `
+          }
           <div>
             <label class="mb-2 block text-sm font-medium text-slate-900">Organisasi</label>
             <div class="relative">
@@ -829,23 +1042,24 @@ function renderModal() {
           </div>
           <div>
             <span class="mb-3 block text-sm font-medium text-slate-900">Role</span>
-            <div class="space-y-3" id="role-radio-group">
-              <label class="flex cursor-pointer items-center gap-3" data-role-label>
-                <input type="radio" name="role" value="${ROLES.PEMINJAM}" ${isPeminjam ? 'checked' : ''} class="sr-only" />
+            <div class="space-y-3" id="role-radio-group"${isSelfEdit ? ' aria-disabled="true"' : ''}>
+              <label class="flex ${isSelfEdit ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} items-center gap-3" data-role-label>
+                <input type="radio" name="role" value="${ROLES.PEMINJAM}" ${isPeminjam ? 'checked' : ''} ${isSelfEdit ? 'disabled' : ''} class="sr-only" />
                 <span data-role-indicator class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${isPeminjam ? 'border-primary bg-primary text-white' : 'border-slate-300 bg-white text-transparent'}"><svg data-role-check class="h-3 w-3 stroke-[3] ${isPeminjam ? 'block' : 'hidden'}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
                 <span class="text-sm font-medium text-slate-800">Peminjam</span>
               </label>
-              <label class="flex cursor-pointer items-center gap-3" data-role-label>
-                <input type="radio" name="role" value="${ROLES.PENANGGUNG_JAWAB}" ${isPj ? 'checked' : ''} class="sr-only" />
+              <label class="flex ${isSelfEdit ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'} items-center gap-3" data-role-label>
+                <input type="radio" name="role" value="${ROLES.PENANGGUNG_JAWAB}" ${isPj ? 'checked' : ''} ${isSelfEdit ? 'disabled' : ''} class="sr-only" />
                 <span data-role-indicator class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border transition ${isPj ? 'border-primary bg-primary text-white' : 'border-slate-300 bg-white text-transparent'}"><svg data-role-check class="h-3 w-3 stroke-[3] ${isPj ? 'block' : 'hidden'}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>
                 <span class="text-sm font-medium text-slate-800">Penanggung Jawab</span>
               </label>
             </div>
+            ${isSelfEdit ? `<p class="mt-2 text-xs text-slate-400">Anda tidak dapat mengubah role akun Anda sendiri.</p>` : ''}
           </div>
           <div id="user-form-error" class="${userFormError ? '' : 'hidden'} rounded-xl bg-red-50 px-4 py-2 text-sm text-red-700">${escapeHtml(userFormError)}</div>
           <div class="mt-8 flex items-center justify-end gap-4">
             <button type="button" data-action="close-modal" class="button-hover-soft-red rounded-xl px-6 py-2.5 text-sm font-semibold text-slate-500 transition hover:bg-slate-50" style="height:40px; min-height:40px; max-height:40px; padding-top:0; padding-bottom:0; line-height:20px; box-sizing:border-box;">Batal</button>
-            <button type="submit" class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-8 text-sm font-semibold text-primary-foreground shadow-sm button-hover-soft-primary transition-colors" style="display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; white-space:nowrap; width:auto; min-width:92px; height:40px; min-height:40px; max-height:40px; padding:0 32px; line-height:20px; box-sizing:border-box;">${editing ? 'Edit' : 'Tambah'}</button>
+            <button id="user-form-submit-btn" type="submit" ${disableAddSubmit ? 'disabled' : ''} class="inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-xl bg-primary px-8 text-sm font-semibold text-primary-foreground shadow-sm transition-colors ${disableAddSubmit ? 'cursor-not-allowed opacity-60' : 'button-hover-soft-primary'}" style="display:inline-flex; flex-shrink:0; align-items:center; justify-content:center; white-space:nowrap; width:auto; min-width:92px; height:40px; min-height:40px; max-height:40px; padding:0 32px; line-height:20px; box-sizing:border-box;">${editing ? 'Edit' : (isCheckingNim ? 'Mengecek NIM...' : 'Tambah')}</button>
           </div>
         </form>
       </section>
@@ -1131,6 +1345,189 @@ export async function mount(root, ctx = {}) {
 
   refresh();
 
+  const syncAddNimUi = ({ syncValues = false, forceClearAutofill = false } = {}) => {
+    if (modalMode !== 'add' || !rootElement) return;
+    const statusHost = rootElement.querySelector('#nim-check-status');
+    if (!statusHost) {
+      refresh();
+      return;
+    }
+
+    statusHost.innerHTML = renderAddNimCheckBanner(false);
+
+    const isChecking = nimCheckStatus === 'loading';
+    const isLocked = nimCheckStatus === 'found' || nimCheckStatus === 'already_in_oki';
+    const disableSubmit = isChecking || nimCheckStatus === 'already_in_oki';
+
+    const nimLoader = rootElement.querySelector('#nim-input-loader');
+    if (nimLoader) {
+      nimLoader.classList.toggle('hidden', !isChecking);
+      nimLoader.classList.toggle('flex', isChecking);
+    }
+
+    const form = rootElement.querySelector('#user-form');
+    const nameInput = form?.querySelector('input[name="nama"]');
+    const waInput = form?.querySelector('input[name="noWhatsapp"]');
+    const waWrapper = form?.querySelector('#wa-input-wrapper');
+    const namaSoft = form?.querySelector('#nama-softloader');
+    const waSoft = form?.querySelector('#wa-softloader');
+    const namaTag = form?.querySelector('#nama-autofill-tag');
+    const waTag = form?.querySelector('#wa-autofill-tag');
+    const submitBtn = form?.querySelector('#user-form-submit-btn');
+
+    if (namaSoft) {
+      namaSoft.classList.toggle('hidden', !isChecking);
+      namaSoft.classList.toggle('inline-flex', isChecking);
+    }
+    if (waSoft) {
+      waSoft.classList.toggle('hidden', !isChecking);
+      waSoft.classList.toggle('inline-flex', isChecking);
+    }
+    if (namaTag) {
+      namaTag.classList.toggle('hidden', !isLocked);
+      namaTag.classList.toggle('inline-flex', isLocked);
+    }
+    if (waTag) {
+      waTag.classList.toggle('hidden', !isLocked);
+      waTag.classList.toggle('inline-flex', isLocked);
+    }
+
+    if (syncValues && nameInput && waInput) {
+      if (isLocked && nimCheckData) {
+        nameInput.value = nimCheckData.namaPengguna || '';
+        waInput.value = formatNomorWa(nimCheckData.noWhatsapp || '');
+        nimWasAutofilled = true;
+      } else if (!isChecking && (nimWasAutofilled || forceClearAutofill)) {
+        nameInput.value = '';
+        waInput.value = '';
+        nimWasAutofilled = false;
+      }
+    }
+
+    const lockInputs = isChecking || isLocked;
+    if (nameInput) {
+      nameInput.disabled = lockInputs;
+      if (lockInputs) nameInput.setAttribute('aria-readonly', 'true');
+      else nameInput.removeAttribute('aria-readonly');
+      nameInput.placeholder = isChecking ? 'Mengambil nama dari database...' : 'Nama Pengguna';
+      nameInput.classList.toggle('cursor-not-allowed', lockInputs);
+      nameInput.classList.toggle('bg-slate-50', lockInputs);
+      nameInput.classList.toggle('text-slate-500', lockInputs);
+      nameInput.classList.toggle('bg-white', !lockInputs);
+      nameInput.classList.toggle('text-slate-800', !lockInputs);
+      nameInput.classList.toggle('animate-pulse', isChecking);
+      if (isLocked) nameInput.classList.remove('border-rose-400');
+    }
+
+    if (waInput) {
+      waInput.disabled = lockInputs;
+      waInput.required = !lockInputs;
+      if (lockInputs) {
+        waInput.setAttribute('aria-readonly', 'true');
+        waInput.removeAttribute('aria-required');
+      } else {
+        waInput.removeAttribute('aria-readonly');
+        waInput.setAttribute('aria-required', 'true');
+      }
+      waInput.placeholder = isChecking ? 'Mengambil no. WA...' : '812-3456-7890';
+      waInput.classList.toggle('cursor-not-allowed', lockInputs);
+      waInput.classList.toggle('text-slate-500', lockInputs);
+      waInput.classList.toggle('text-slate-800', !lockInputs);
+    }
+
+    if (waWrapper) {
+      waWrapper.classList.toggle('bg-slate-50', lockInputs);
+      waWrapper.classList.toggle('bg-white', !lockInputs);
+      waWrapper.classList.toggle('animate-pulse', isChecking);
+      if (isLocked) waWrapper.classList.remove('border-rose-400');
+    }
+
+    if (isLocked) {
+      nameFieldError = '';
+      waFieldError = '';
+      rootElement.querySelector('#name-field-error')?.classList.add('hidden');
+      rootElement.querySelector('#wa-field-error')?.classList.add('hidden');
+    }
+
+    if (submitBtn) {
+      submitBtn.disabled = disableSubmit;
+      submitBtn.textContent = isChecking ? 'Mengecek NIM...' : 'Tambah';
+      submitBtn.classList.toggle('cursor-not-allowed', disableSubmit);
+      submitBtn.classList.toggle('opacity-60', disableSubmit);
+      submitBtn.classList.toggle('button-hover-soft-primary', !disableSubmit);
+    }
+  };
+
+  const runNimCheck = (nim) => {
+    const cleanNim = String(nim || '').trim();
+    if (!/^\d{12}$/.test(cleanNim) || modalMode !== 'add') return Promise.resolve();
+
+    nimCheckSeq += 1;
+    const seq = nimCheckSeq;
+    if (nimCheckAbortController) {
+      try { nimCheckAbortController.abort(); } catch {}
+    }
+    nimCheckAbortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+
+    selectedUser = { ...(selectedUser || {}), nim: cleanNim };
+    nimCheckStatus = 'loading';
+    nimCheckData = null;
+    nimCheckError = '';
+    nimFieldError = '';
+    lastCheckedNim = cleanNim;
+    syncAddNimUi();
+
+    const task = (async () => {
+      try {
+        const res = await cekNimPengguna(cleanNim, {
+          currentOrg: getActivePjOrgName(),
+          signal: nimCheckAbortController?.signal,
+        });
+        if (seq !== nimCheckSeq || modalMode !== 'add' || !rootElement) return;
+        nimCheckData = res;
+        if (res.sudahDiOkiIni) {
+          nimCheckStatus = 'already_in_oki';
+          selectedUser = {
+            ...(selectedUser || {}),
+            nim: cleanNim,
+            nama: res.namaPengguna || '',
+            noWhatsapp: res.noWhatsapp || '',
+          };
+          nimWasAutofilled = true;
+        } else if (res.terdaftar) {
+          nimCheckStatus = 'found';
+          selectedUser = {
+            ...(selectedUser || {}),
+            nim: cleanNim,
+            nama: res.namaPengguna || '',
+            noWhatsapp: res.noWhatsapp || '',
+          };
+          nimWasAutofilled = true;
+        } else {
+          nimCheckStatus = 'not_found';
+          if (nimWasAutofilled) {
+            selectedUser = { ...(selectedUser || {}), nim: cleanNim, nama: '', noWhatsapp: '' };
+          }
+        }
+        syncAddNimUi({ syncValues: true });
+      } catch (err) {
+        if (err?.name === 'AbortError' || seq !== nimCheckSeq || modalMode !== 'add' || !rootElement) return;
+        nimCheckStatus = 'error';
+        nimCheckData = null;
+        nimCheckError = err?.message || 'Gagal memeriksa NIM';
+        if (nimWasAutofilled) {
+          selectedUser = { ...(selectedUser || {}), nim: cleanNim, nama: '', noWhatsapp: '' };
+        }
+        syncAddNimUi({ syncValues: true });
+      } finally {
+        if (seq === nimCheckSeq) nimCheckPromise = null;
+      }
+    })();
+
+    nimCheckPromise = task;
+    return task;
+  };
+
   clickHandler = async (event) => {
     const button = event.target.closest('[data-action]');
     if (!button) {
@@ -1140,6 +1537,7 @@ export async function mount(root, ctx = {}) {
         selectedUser = null;
         selectedRp = null;
         pendingEditUser = null;
+        resetNimCheckState();
         refresh();
       }
       return;
@@ -1172,6 +1570,8 @@ export async function mount(root, ctx = {}) {
       userFormError = '';
       nameFieldError = '';
       waFieldError = '';
+      lastAddSuccessMessage = '';
+      resetNimCheckState();
       refresh();
       return;
     }
@@ -1185,13 +1585,24 @@ export async function mount(root, ctx = {}) {
       userFormError = '';
       nameFieldError = '';
       waFieldError = '';
+      lastAddSuccessMessage = '';
+      resetNimCheckState();
       refresh();
+      return;
+    }
+
+    if (action === 'retry-cek-nim') {
+      const formNim = rootElement?.querySelector('#user-form input[name="nim"]')?.value || selectedUser?.nim || lastCheckedNim;
+      if (formNim) {
+        await runNimCheck(formNim);
+      }
       return;
     }
 
     if (action === 'edit' || action === 'detail') {
       selectedUser = users.find((user) => String(user.id) === String(id)) || null;
       pendingEditUser = null;
+      resetNimCheckState();
       modalMode = action;
       refresh();
       return;
@@ -1382,10 +1793,18 @@ export async function mount(root, ctx = {}) {
 
     if (action === 'back-add-form') {
       modalMode = 'add';
-      selectedUser = pendingAddUser ? { ...pendingAddUser } : (selectedUser || {});
+      selectedUser = pendingAddUser
+        ? {
+            ...pendingAddUser,
+            ...(nimCheckData?.terdaftar
+              ? { nama: nimCheckData.namaPengguna || '', noWhatsapp: nimCheckData.noWhatsapp || '' }
+              : {}),
+          }
+        : (selectedUser || {});
       pendingAddUser = null;
       userFormError = '';
       nameFieldError = '';
+      nimFieldError = '';
       waFieldError = '';
       refresh();
       return;
@@ -1395,19 +1814,29 @@ export async function mount(root, ctx = {}) {
       if (!pendingAddUser) return;
       const payload = { ...pendingAddUser };
       try {
-        await addMockUser(payload);
+        const created = await addMockUser(payload);
         users = await getUsers();
         pendingAddUser = null;
         selectedUser = null;
         userFormError = '';
         waFieldError = '';
+        resetNimCheckState();
+        lastAddSuccessMessage = created?.akunSudahAda
+          ? (created?.message || 'Akun mahasiswa berhasil ditautkan ke OKI ini menggunakan profil yang sudah terdaftar.')
+          : (created?.message || 'Berhasil menambah data pengguna');
         toastMessage = '';
         toastType = 'success';
         modalMode = 'add-success';
       } catch (error) {
+        const errMsg = error?.message || 'Data pengguna gagal ditambahkan.';
         pendingAddUser = null;
-        selectedUser = { ...payload };
-        userFormError = error?.message || 'Data pengguna gagal ditambahkan.';
+        selectedUser = {
+          ...payload,
+          ...(nimCheckData?.terdaftar
+            ? { nama: nimCheckData.namaPengguna || '', noWhatsapp: nimCheckData.noWhatsapp || '' }
+            : {}),
+        };
+        userFormError = errMsg;
         modalMode = 'add';
       }
       refresh();
@@ -1585,7 +2014,9 @@ export async function mount(root, ctx = {}) {
     }
     if (event.target.name === 'nim') {
       const input = event.target;
-      input.value = input.value.replace(/\D/g, '').slice(0, 12);
+      const rawDigits = String(input.value || '').replace(/\D/g, '');
+      const wasTruncated = rawDigits.length > 12;
+      input.value = rawDigits.slice(0, 12);
       const counterEl = rootElement.querySelector('#nim-digit-counter');
       if (counterEl) {
         counterEl.textContent = `${input.value.length}/12`;
@@ -1594,19 +2025,51 @@ export async function mount(root, ctx = {}) {
           : 'text-xs font-medium text-slate-400';
       }
       const errEl = rootElement.querySelector('#nim-field-error');
-      if (errEl && !errEl.classList.contains('hidden')) {
-        if (!input.value) {
-          errEl.textContent = 'NIM wajib diisi.';
-        } else if (input.value.length === 12) {
+      if (wasTruncated) {
+        nimFieldError = 'NIM tidak bisa lebih dari 12 digit (hanya 12 digit pertama yang diambil).';
+        if (errEl) {
+          errEl.textContent = nimFieldError;
+          errEl.classList.remove('hidden');
+        }
+        input.classList.add('border-rose-400');
+      } else if (errEl && !errEl.classList.contains('hidden')) {
+        const nextErr = validateNim12(input.value);
+        nimFieldError = nextErr;
+        if (!nextErr) {
           errEl.textContent = '';
           errEl.classList.add('hidden');
           input.classList.remove('border-rose-400');
         } else {
-          errEl.textContent = 'NIM tidak valid';
+          errEl.textContent = nextErr;
         }
       } else if (input.value.length === 12) {
+        nimFieldError = '';
         errEl?.classList.add('hidden');
         input.classList.remove('border-rose-400');
+      }
+
+      if (modalMode === 'add') {
+        if (input.value.length === 12) {
+          if (input.value !== lastCheckedNim || nimCheckStatus === 'error') {
+            await runNimCheck(input.value);
+          }
+        } else {
+          const wasAutofilled = nimWasAutofilled;
+          const hadCheckState = nimCheckStatus !== 'idle' || nimCheckPromise !== null || lastCheckedNim !== '';
+          resetNimCheckState();
+          selectedUser = {
+            ...(selectedUser || {}),
+            nim: input.value,
+            ...(wasAutofilled ? { nama: '', noWhatsapp: '' } : {}),
+          };
+          const statusHost = rootElement.querySelector('#nim-check-status');
+          if (statusHost) {
+            statusHost.innerHTML = renderAddNimCheckBanner(false);
+          }
+          if (hadCheckState || wasAutofilled) {
+            syncAddNimUi({ syncValues: wasAutofilled, forceClearAutofill: wasAutofilled });
+          }
+        }
       }
       return;
     }
@@ -1654,23 +2117,69 @@ export async function mount(root, ctx = {}) {
     const waInput = form.querySelector('input[name="noWhatsapp"]');
     const wasEditing = modalMode === 'edit';
 
+    // Radio role yang dinonaktifkan (saat mengedit akun sendiri) tidak ikut di
+    // FormData; pertahankan role lama agar tidak hilang dari payload.
+    if (wasEditing && data.role === undefined && selectedUser?.role) {
+      data.role = selectedUser.role;
+    }
+
     userFormError = '';
     if (errorBox) {
       errorBox.textContent = '';
       errorBox.classList.add('hidden');
     }
 
-    const nameVal = String(data.nama || '').trim();
     const nimVal = String(data.nim || '').trim();
-    const rawWhatsapp = String(data.noWhatsapp || '').trim();
+    const nimIsValid = /^\d{12}$/.test(nimVal);
+
+    if (wasEditing) {
+      pendingEditUser = {
+        id: selectedUser.id,
+        data: { role: data.role },
+      };
+      selectedUser = { ...(selectedUser || {}), role: data.role };
+      userFormError = '';
+      nameFieldError = '';
+      nimFieldError = '';
+      waFieldError = '';
+      modalMode = 'edit-confirm';
+      refresh();
+      return;
+    }
+
+    if (nimIsValid) {
+      if (nimCheckPromise) {
+        await nimCheckPromise;
+      } else if (nimCheckStatus === 'idle' || nimVal !== lastCheckedNim) {
+        await runNimCheck(nimVal);
+      }
+    }
+
+    if (nimCheckStatus === 'already_in_oki') {
+      nimFieldError = 'Pengguna dengan NIM ini sudah terdaftar di OKI Anda.';
+      if (nimFieldErr) {
+        nimFieldErr.textContent = nimFieldError;
+        nimFieldErr.classList.remove('hidden');
+      }
+      nimInput?.classList.add('border-rose-400');
+      nimInput?.focus();
+      return;
+    }
+
+    const isLinkingExisting = nimIsValid && nimCheckStatus === 'found' && Boolean(nimCheckData?.terdaftar);
+    const nameVal = isLinkingExisting
+      ? String(nimCheckData?.namaPengguna || '').trim()
+      : String(data.nama || '').trim();
+    const rawWhatsapp = isLinkingExisting
+      ? String(nimCheckData?.noWhatsapp || '').trim()
+      : String(data.noWhatsapp || '').trim();
     const cleanWhatsappDigits = rawWhatsapp.replace(/\D/g, '').replace(/^0+/, '').replace(/^62/, '');
 
-    const nameMessage = !nameVal ? 'Nama Pengguna wajib diisi.' : '';
-    const nimIsValid = /^\d{12}$/.test(nimVal);
-    const nimMessage = !nimVal ? 'NIM wajib diisi.' : (!nimIsValid ? 'NIM tidak valid' : '');
-    const waMessage = !cleanWhatsappDigits
+    const nameMessage = !isLinkingExisting && !nameVal ? 'Nama Pengguna wajib diisi.' : '';
+    const nimMessage = validateNim12(nimVal);
+    const waMessage = !isLinkingExisting && !cleanWhatsappDigits
       ? 'No WhatsApp wajib diisi.'
-      : (cleanWhatsappDigits.length < 10 ? 'Nomor WhatsApp minimal 10 angka.' : '');
+      : (!isLinkingExisting && cleanWhatsappDigits.length < 10 ? 'Nomor WhatsApp minimal 10 angka.' : '');
 
     // Tampilkan pesan ketiga field sekaligus, tepat di bawah masing-masing input.
     nameFieldError = nameMessage;
@@ -1680,6 +2189,7 @@ export async function mount(root, ctx = {}) {
     }
     if (nameInput) nameInput.classList.toggle('border-rose-400', Boolean(nameMessage));
 
+    nimFieldError = nimMessage;
     if (nimFieldErr) {
       nimFieldErr.textContent = nimMessage;
       nimFieldErr.classList.toggle('hidden', !nimMessage);
@@ -1697,31 +2207,35 @@ export async function mount(root, ctx = {}) {
 
     data.nama = nameVal;
     if (nameMessage || nimMessage || waMessage) {
-      if (nameMessage) nameInput?.focus();
-      else if (nimMessage) nimInput?.focus();
+      if (nimMessage) nimInput?.focus();
+      else if (nameMessage) nameInput?.focus();
       else waInput?.focus();
       return;
     }
 
     data.noWhatsapp = cleanWhatsappDigits ? `+62${cleanWhatsappDigits}` : '';
 
-    if (wasEditing) {
-      pendingEditUser = {
-        id: selectedUser.id,
-        data: { ...data },
-      };
-      selectedUser = { ...(selectedUser || {}), ...data };
-      userFormError = '';
-      nameFieldError = '';
-      waFieldError = '';
-      modalMode = 'edit-confirm';
-      refresh();
-      return;
+    const addPayload = {
+      nim: nimVal,
+      role: data.role,
+      displayOrganization: data.displayOrganization,
+    };
+    if (isLinkingExisting) {
+      addPayload.existingUser = true;
+    } else {
+      addPayload.nama = nameVal;
+      addPayload.noWhatsapp = data.noWhatsapp;
     }
 
-    pendingAddUser = { ...data };
-    selectedUser = { ...data };
+    pendingAddUser = addPayload;
+    selectedUser = {
+      ...addPayload,
+      ...(isLinkingExisting
+        ? { nama: nimCheckData?.namaPengguna || '', noWhatsapp: nimCheckData?.noWhatsapp || '' }
+        : {}),
+    };
     waFieldError = '';
+    nimFieldError = '';
     userFormError = '';
     modalMode = 'add-confirm';
     refresh();
@@ -1782,10 +2296,28 @@ export async function mount(root, ctx = {}) {
     }
   };
 
+  focusoutHandler = (event) => {
+    if (modalMode !== 'add' || event.target?.name !== 'nim') return;
+    const input = event.target;
+    const val = String(input.value || '').trim();
+    if (!val) return;
+    const errMsg = validateNim12(val);
+    if (errMsg) {
+      nimFieldError = errMsg;
+      const errEl = rootElement?.querySelector('#nim-field-error');
+      if (errEl) {
+        errEl.textContent = errMsg;
+        errEl.classList.remove('hidden');
+      }
+      input.classList.add('border-rose-400');
+    }
+  };
+
   rootElement.addEventListener('click', clickHandler);
   rootElement.addEventListener('input', inputHandler);
   rootElement.addEventListener('change', changeHandler);
   rootElement.addEventListener('submit', submitHandler);
+  rootElement.addEventListener('focusout', focusoutHandler);
 }
 
 export function unmount() {
@@ -1793,6 +2325,7 @@ export function unmount() {
   if (rootElement && inputHandler) rootElement.removeEventListener('input', inputHandler);
   if (rootElement && submitHandler) rootElement.removeEventListener('submit', submitHandler);
   if (rootElement && changeHandler) rootElement.removeEventListener('change', changeHandler);
+  if (rootElement && focusoutHandler) rootElement.removeEventListener('focusout', focusoutHandler);
   if (toastTimer) {
     clearTimeout(toastTimer);
     toastTimer = null;
@@ -1806,6 +2339,7 @@ export function unmount() {
   inputHandler = null;
   submitHandler = null;
   changeHandler = null;
+  focusoutHandler = null;
   selectedRp = null;
   rpProsesData = null;
   pendingStatusChange = null;
@@ -1814,6 +2348,8 @@ export function unmount() {
   userFormError = '';
   nameFieldError = '';
   waFieldError = '';
+  lastAddSuccessMessage = '';
+  resetNimCheckState();
   isUsersLoading = false;
   isRpLoading = false;
 }

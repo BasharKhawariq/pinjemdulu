@@ -7,6 +7,9 @@ import { getDeskripsiLength, isDeskripsiKosong } from './deskripsi.js';
 import { normalizeKondisi } from './kondisi.js';
 import { STATUS_MENAHAN_BARANG, KONDISI_BARANG } from './constants.js';
 import { getCommittedQuota, MAX_HORIZON_DAYS } from './date-rules.js';
+import { normalizeNamaBarang, validateNamaBarang } from './inventaris-form-validation.js';
+
+export { normalizeNamaBarang, validateNamaBarang };
 
 export const MAKS_FOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 export const FOTO_MIME_TYPES = ['image/jpeg', 'image/png', 'image/jpg'];
@@ -27,23 +30,6 @@ export function addDaysToISO(iso, n) {
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
-}
-
-/**
- * Validasi nama barang inventaris.
- * Wajib diisi, maksimal 100 karakter.
- * @param {string} nama
- * @returns {string|null} Pesan galat atau null jika valid
- */
-export function validateNamaBarang(nama) {
-  if (typeof nama !== 'string' || nama.trim().length === 0) {
-    return 'Nama barang wajib diisi.';
-  }
-  const trimmed = nama.trim();
-  if (trimmed.length > 100) {
-    return 'Nama barang maksimal 100 karakter.';
-  }
-  return null;
 }
 
 /**
@@ -129,9 +115,9 @@ export function validateFotoFile(file) {
  */
 export function validateInventarisInput(values = {}, options = {}) {
   const errors = {};
-  const { minTotal = 1 } = options;
+  const { minTotal = 1, daftar = [], idDiabaikan = null } = options;
 
-  const errNama = validateNamaBarang(values.namaBarang);
+  const errNama = validateNamaBarang(values.namaBarang, { daftar, idDiabaikan });
   if (errNama) errors.namaBarang = errNama;
 
   const jumlahVal = values.totalBarang !== undefined ? values.totalBarang : values.jumlahUnit;

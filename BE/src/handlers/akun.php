@@ -6,10 +6,10 @@ function h_health(array $p): void
     json_out(['status' => 'ok', 'waktu' => date('c')]);
 }
 
-/** Satu pintu penerbitan sesi setelah kredensial terbukti benar. */
+/** Satu pintu penerbitan sesi setelah kredensial atau perpindahan OKI terbukti sah. */
 function sesi_baru(array $u): array
 {
-    return array_merge(token_make($u['nim']), ['user' => user_payload($u)]);
+    return array_merge(token_make($u['nim'], (int) $u['id_organisasi']), ['user' => user_payload($u)]);
 }
 
 function h_login(array $p): void
@@ -48,6 +48,24 @@ function h_login(array $p): void
 function h_me(array $p): void
 {
     json_out(user_payload(require_login()));
+}
+
+/** POST /api/auth/switch-oki { idOrganisasi } : ganti OKI aktif dan terbitkan token baru. */
+function h_switch_oki(array $p): void
+{
+    $u = me();
+    $err = [];
+    $idOrg = f_int('idOrganisasi', $err, true, 1, 2147483647, 'Organisasi');
+    validasi_selesai($err);
+
+    $target = load_user($u['nim'], $idOrg);
+    if ($target === null) {
+        fail(403, 'BUKAN_ANGGOTA_OKI', 'Anda tidak terdaftar sebagai anggota pada OKI tersebut');
+    }
+    if (!$target['status_akun']) {
+        fail(403, 'AKUN_NONAKTIF', 'Keanggotaan Anda pada OKI tersebut nonaktif, hubungi penanggung jawab');
+    }
+    json_out(sesi_baru($target));
 }
 
 function h_cek_password(array $p): void
@@ -125,9 +143,9 @@ function h_ubah_password(array $p): void
         throw $e;
     }
     rl_reset('ubahpw:' . $u['nim']);
-    // Token lama gugur karena data akun berubah; terbitkan token baru agar sesi berlanjut.
-    $u = load_user($u['nim']);
-    if ($u === null) {
+    // Token lama gugur karena data akun berubah; terbitkan token baru dengan mempertahankan OKI aktif.
+    $u = load_user($u['nim'], (int) $u['id_organisasi']);
+    if ($u === null || !$u['status_akun']) {
         fail(401, 'TIDAK_TERAUTENTIKASI', 'Sesi tidak valid atau sudah berakhir. Silakan login kembali.');
     }
     json_out(array_merge(['message' => 'Password berhasil diubah'], sesi_baru($u)));
@@ -166,6 +184,25 @@ function h_lupa_password(array $p): void
     json_out(['message' => 'Permintaan ubah password dikirim ke penanggung jawab OKI Anda'], 201);
 }
 
+/** POST /api/ubah-nama { namaPengguna } : ubah nama pemilik akun secara global. */
+function h_ubah_nama(array $p): void
+{
+    $u = me();
+    $err = [];
+    $nama = f_str('namaPengguna', $err, true, 100, 'Nama pengguna');
+    validasi_selesai($err);
+
+    db_one('UPDATE pengguna SET nama_pengguna = :nama, updated_at = now() WHERE nim = :nim', [
+        'nama' => $nama,
+        'nim' => $u['nim'],
+    ]);
+    $uBaru = load_user($u['nim'], (int) $u['id_organisasi']);
+    if ($uBaru === null || !$uBaru['status_akun']) {
+        fail(401, 'TIDAK_TERAUTENTIKASI', 'Sesi tidak valid atau sudah berakhir. Silakan login kembali.');
+    }
+    json_out(array_merge(['message' => 'Nama pengguna berhasil diubah', 'namaPengguna' => $nama], sesi_baru($uBaru)));
+}
+
 function h_ubah_whatsapp(array $p): void
 {
     $u = me();
@@ -183,7 +220,11 @@ function h_ubah_whatsapp(array $p): void
         'wa' => $wa,
         'nim' => $u['nim'],
     ]);
-    json_out(['message' => 'Nomor WhatsApp berhasil diubah', 'noWhatsapp' => $wa]);
+    $uBaru = load_user($u['nim'], (int) $u['id_organisasi']);
+    if ($uBaru === null || !$uBaru['status_akun']) {
+        fail(401, 'TIDAK_TERAUTENTIKASI', 'Sesi tidak valid atau sudah berakhir. Silakan login kembali.');
+    }
+    json_out(array_merge(['message' => 'Nomor WhatsApp berhasil diubah', 'noWhatsapp' => $wa], sesi_baru($uBaru)));
 }
 
 /**
@@ -255,7 +296,12 @@ function h_organisasi(array $p): void
 
 function h_kategori_ref(array $p): void
 {
-    json_out(['data' => array_map('camelize', db_all('SELECT id_kategori, nama_kategori FROM kategori ORDER BY nama_kategori'))]);
+    json_out([
+        'data' => array_map(
+            'camelize',
+            db_all('SELECT id_kategori, nama_kategori FROM kategori WHERE deleted_at IS NULL ORDER BY nama_kategori')
+        ),
+    ]);
 }
 
 /** Menyajikan berkas driver lokal lewat URL bertanda tangan (kedaluwarsa 1 jam). */
@@ -292,16 +338,19 @@ function h_badge(array $p): void
                 COUNT(*) FILTER (WHERE status='Disetujui')::int AS disetujui,
                 COUNT(*) FILTER (WHERE status='Dipinjam')::int AS dipinjam,
                 COUNT(*) FILTER (WHERE status='Ditolak')::int AS ditolak
-         FROM v_peminjaman_detail WHERE nim_peminjam = :nim",
-        ['nim' => $u['nim']]
+         FROM v_peminjaman_detail
+         WHERE nim_peminjam = :nim AND id_organisasi_peminjam = :org",
+        ['nim' => $u['nim'], 'org' => (int) $u['id_organisasi']]
     );
     $kembali = db_one(
-        "SELECT COUNT(*) FILTER (WHERE status='Menunggu')::int AS menunggu,
-                COUNT(*) FILTER (WHERE status='Dikembalikan')::int AS dikembalikan,
-                COUNT(*) FILTER (WHERE status='Terlambat')::int AS terlambat,
-                COUNT(*) FILTER (WHERE status='Ditolak')::int AS ditolak
-         FROM v_pengembalian_detail WHERE nim_peminjam = :nim",
-        ['nim' => $u['nim']]
+        "SELECT COUNT(*) FILTER (WHERE g.status='Menunggu')::int AS menunggu,
+                COUNT(*) FILTER (WHERE g.status='Dikembalikan')::int AS dikembalikan,
+                COUNT(*) FILTER (WHERE g.status='Terlambat')::int AS terlambat,
+                COUNT(*) FILTER (WHERE g.status='Ditolak')::int AS ditolak
+         FROM v_pengembalian_detail g
+         JOIN peminjaman pm ON pm.id_peminjaman = g.id_peminjaman
+         WHERE g.nim_peminjam = :nim AND pm.id_organisasi_peminjam = :org",
+        ['nim' => $u['nim'], 'org' => (int) $u['id_organisasi']]
     );
     $pj = null;
     if ($u['is_pj']) {

@@ -4,7 +4,8 @@
  */
 
 import { getUser, logout } from './state/session.js';
-import { checkSession } from './services/auth.js';
+import { getKeranjangCount } from './state/keranjang.js';
+import { checkSession, switchOki } from './services/auth.js';
 import { renderSidebar, renderMobileDrawer, STORAGE_KEY_SIDEBAR, STORAGE_KEY_SIDEBAR_GROUPS } from './ui/sidebar.js';
 import { renderNavbar } from './ui/navbar.js';
 import { renderFooter } from './ui/footer.js';
@@ -319,6 +320,9 @@ function initApp() {
 
   let drawerOpen = false;
   let logoutTrigger = null;
+  let okiMenuOpen = false;
+  let okiSwitching = false;
+  let okiSwitchError = '';
 
   function closeLogoutConfirm({ restoreFocus = true } = {}) {
     const modal = document.getElementById('logout-confirm-modal');
@@ -396,18 +400,32 @@ function initApp() {
     document.title = `${title || 'Inventaris'} | PinjemDulu - Inventaris OKI Kampus`;
 
     if (sidebarContainer) {
-      sidebarContainer.innerHTML = renderSidebar({ user, currentHash, collapsed });
+      sidebarContainer.innerHTML = renderSidebar({
+        user,
+        currentHash,
+        collapsed,
+        okiMenuOpen,
+        okiSwitching,
+        okiSwitchError,
+      });
       const nav = sidebarContainer.querySelector('nav[aria-label="Navigasi Utama"]');
       if (nav) nav.scrollTop = previousNavScrollTop;
       if (collapsed) persistSidebarGroupState();
     }
 
     if (navbarContainer) {
-      navbarContainer.innerHTML = renderNavbar({ title, icon });
+      navbarContainer.innerHTML = renderNavbar({ title, icon, keranjangCount: getKeranjangCount() });
     }
 
     if (drawerContainer) {
-      drawerContainer.innerHTML = renderMobileDrawer({ user, currentHash, open: drawerOpen });
+      drawerContainer.innerHTML = renderMobileDrawer({
+        user,
+        currentHash,
+        open: drawerOpen,
+        okiMenuOpen,
+        okiSwitching,
+        okiSwitchError,
+      });
     }
 
     if (footerContainer) {
@@ -445,6 +463,10 @@ function initApp() {
     }
 
     if (collapsed) {
+      okiMenuOpen = false;
+      okiSwitchError = '';
+      aside.querySelector('[data-oki-switcher] [role="listbox"]')?.remove();
+      aside.querySelector('[data-action="toggle-oki-menu"]')?.setAttribute('aria-expanded', 'false');
       closeSidebarSubmenus(aside);
       persistSidebarGroupState();
     }
@@ -511,14 +533,67 @@ function initApp() {
       }
       if (drawerOpen && e.target.closest('a[href^="#/"]')) {
         drawerOpen = false;
+        okiMenuOpen = false;
+        okiSwitchError = '';
         renderShell();
+        return;
+      }
+      if (okiMenuOpen && !e.target.closest('[data-oki-switcher]')) {
+        okiMenuOpen = false;
+        okiSwitchError = '';
+        if (!e.target.closest('a[href]')) {
+          renderShell();
+        }
       }
       return;
     }
 
     const action = actionEl.getAttribute('data-action');
+    if (okiMenuOpen && !e.target.closest('[data-oki-switcher]')) {
+      okiMenuOpen = false;
+      okiSwitchError = '';
+    }
     if (action === 'toggle-sidebar') {
       setSidebarCollapsed(!collapsed, { persist: true });
+    } else if (action === 'toggle-oki-menu') {
+      if (okiSwitching) return;
+      if (collapsed && !drawerOpen && actionEl.closest('#app-sidebar')) {
+        okiMenuOpen = true;
+        okiSwitchError = '';
+        setSidebarCollapsed(false, { persist: true });
+        renderShell();
+        return;
+      }
+      okiMenuOpen = !okiMenuOpen;
+      okiSwitchError = '';
+      renderShell();
+    } else if (action === 'select-oki') {
+      if (okiSwitching) return;
+      const orgId = actionEl.getAttribute('data-org-id');
+      const currentUser = getUser();
+      if (!orgId) return;
+      if (currentUser?.idOrganisasi != null && String(currentUser.idOrganisasi) === String(orgId)) {
+        okiMenuOpen = false;
+        okiSwitchError = '';
+        renderShell();
+        return;
+      }
+      okiSwitching = true;
+      okiSwitchError = '';
+      renderShell();
+      switchOki(orgId)
+        .then(() => {
+          drawerOpen = false;
+          okiMenuOpen = false;
+          okiSwitching = false;
+          okiSwitchError = '';
+        })
+        .catch((err) => {
+          okiSwitching = false;
+          okiMenuOpen = true;
+          okiSwitchError = err?.message || 'Gagal mengganti OKI';
+          renderShell();
+        });
     } else if (action === 'open-drawer') {
       drawerOpen = true;
       renderShell();
@@ -560,6 +635,12 @@ function initApp() {
       closeLogoutConfirm();
       return;
     }
+    if (okiMenuOpen) {
+      okiMenuOpen = false;
+      okiSwitchError = '';
+      renderShell();
+      return;
+    }
     if (drawerOpen) {
       drawerOpen = false;
       renderShell();
@@ -567,10 +648,16 @@ function initApp() {
   });
 
   window.addEventListener('hashchange', () => {
+    okiMenuOpen = false;
+    okiSwitchError = '';
     route();
   });
 
   window.addEventListener('pd:session-change', (e) => {
+    drawerOpen = false;
+    okiMenuOpen = false;
+    okiSwitching = false;
+    okiSwitchError = '';
     if (!e?.detail) {
       resetLiveBadgeCounts();
     } else {
@@ -588,6 +675,11 @@ function initApp() {
 
   // Perbarui badge saat notifikasi pada tab/page ditandai sudah dibaca.
   window.addEventListener('pd:notifications-changed', () => {
+    renderShell();
+  });
+
+  // Perbarui badge keranjang di navbar setiap isi keranjang berubah.
+  window.addEventListener('pd:keranjang-changed', () => {
     renderShell();
   });
 

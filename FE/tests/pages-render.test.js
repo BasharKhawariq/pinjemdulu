@@ -60,6 +60,8 @@ test('pages-render: DashboardPage merender sapaan peminjam, 4 kartu status, ring
   assert.ok(html.includes('Ditolak'));
   assert.ok(html.includes('Dikembalikan'));
   assert.ok(html.includes('Terlambat'));
+  assert.ok(html.includes('Peminjaman Disetujui'));
+  assert.ok(html.includes('Peminjaman Dikembalikan'));
   assert.ok(html.includes('Total Peminjaman'));
   assert.ok(html.includes('Pengajuan PJ'));
   assert.ok(html.includes('Pengajuan Saya'));
@@ -165,6 +167,14 @@ test('pages-render: renderNavbar merender judul dan ikon tanpa escape ganda', ()
   assert.ok(!html.includes('undefined'));
   assert.ok(!html.includes('[object Object]'));
   assertNoEscapedMarkup(html, 'Navbar');
+});
+
+test('pages-render: badge keranjang bulat untuk satu digit dan melebar untuk banyak digit', () => {
+  const singleDigit = renderNavbar({ title: 'Katalog', icon: 'Package', keranjangCount: 1 });
+  const multipleDigits = renderNavbar({ title: 'Katalog', icon: 'Package', keranjangCount: 12 });
+
+  assert.ok(singleDigit.includes('h-5 w-5 p-0'));
+  assert.ok(multipleDigits.includes('h-5 min-w-[1.25rem] px-1'));
 });
 
 test('pages-render: renderFooter merender hak cipta 2026 tanpa escape ganda', () => {

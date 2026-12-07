@@ -117,7 +117,7 @@ test('renderRangeCalendarTrigger: menghasilkan tombol pemicu dropdown yang akses
 /*  RANGE CALENDAR INITIALIZATION & STRUCTURE                                 */
 /* -------------------------------------------------------------------------- */
 
-test('RangeCalendar: merender struktur dialog awal dan konten lengkap', () => {
+test('RangeCalendar: merender kalender rentang yang ringkas tanpa legenda/keterangan visual', () => {
   const root = new MockElement();
   const calendar = new RangeCalendar(root, {
     ctx: { today: '2026-10-01', totalBarang: 2, bookings: [] },
@@ -131,18 +131,20 @@ test('RangeCalendar: merender struktur dialog awal dan konten lengkap', () => {
   assert.ok(content.includes('Oktober 2026'));
   assert.ok(content.includes('Sen'));
   assert.ok(content.includes('Min'));
-  assert.ok(content.includes('Legenda kalender'));
-  assert.ok(content.includes('Bisa dipilih'));
-  assert.ok(content.includes('Persiapan / Pengecekan'));
-  assert.ok(content.includes('Sebagian terpakai'));
-  assert.ok(content.includes('Terkunci / Tidak tersedia'));
+  assert.ok(root.innerHTML.includes('max-w-[380px]'));
+  assert.ok(content.includes('aria-live="polite"'));
+  assert.ok(content.includes('data-action="terapkan"'));
+  assert.ok(content.includes('data-action="tutup"'));
+  assert.equal(content.includes('Legenda kalender'), false);
+  assert.equal(content.includes('Pilih rentang tanggal'), false);
+  assert.equal(content.includes('data-action="reset-pilihan"'), false);
 });
 
 /* -------------------------------------------------------------------------- */
 /*  DATA-ACTION CONSISTENCY TEST                                              */
 /* -------------------------------------------------------------------------- */
 
-test('RangeCalendar: test konsistensi data-action kalender (hari, nav bulan, reset, terapkan, tutup, X)', () => {
+test('RangeCalendar: test konsistensi data-action kalender (hari, nav bulan, terapkan, batal)', () => {
   const root = new MockElement();
   const calendar = new RangeCalendar(root, {
     ctx: { today: '2026-10-01', totalBarang: 2, bookings: [] },
@@ -160,7 +162,6 @@ test('RangeCalendar: test konsistensi data-action kalender (hari, nav bulan, res
     'bulan-berikutnya',
     'tutup',
     'pilih-tanggal',
-    'reset-pilihan',
     'terapkan',
   ];
 
@@ -190,6 +191,8 @@ test('RangeCalendar: tiap sel hari punya aria-label tanggal lengkap + keadaan + 
 
   // Tanggal 9 Okt (hari ini) < H+2 -> terkunci
   assert.ok(content.includes('aria-label="09 Okt 2026: Terkunci (Kurang dari H+2)"'));
+  assert.ok(content.includes('aria-label="08 Okt 2026: Terkunci (tidak bisa melakukan peminjaman kurang dari hari ini)"'));
+  assert.ok(content.includes('title="tidak bisa melakukan peminjaman kurang dari hari ini"'));
 
   // Tanggal 11 Okt (H+2, bebas) -> bisa dipilih
   assert.ok(content.includes('aria-label="11 Okt 2026: Bisa dipilih (sisa 2)"'));
@@ -199,6 +202,11 @@ test('RangeCalendar: tiap sel hari punya aria-label tanggal lengkap + keadaan + 
 
   // Tanggal 14 Okt (dipinjam penuh) -> terkunci dengan alasan
   assert.ok(content.includes('aria-label="14 Okt 2026: Terkunci (Dipinjam 2026-10-14 - 2026-10-15)"'));
+  const unavailableDay = content.match(/<button[^>]*data-date="2026-10-14"[^>]*>/)?.[0] || '';
+  assert.ok(unavailableDay.includes('disabled'));
+  assert.ok(unavailableDay.includes('text-zinc-400'));
+  assert.equal(unavailableDay.includes('title='), false, 'tidak menampilkan tooltip browser pada tanggal');
+  assert.ok(content.includes('title="Dipinjam 2026-10-14 - 2026-10-15"'));
 });
 
 /* -------------------------------------------------------------------------- */
@@ -396,7 +404,7 @@ test('RangeCalendar: memilih tanggal lebih akhir dulu lalu tanggal lebih awal ot
   assert.ok(content.includes('aria-label="28 Nov 2026: Rentang dipinjam"'));
   assert.ok(content.includes('aria-label="29 Nov 2026: Rentang dipinjam"'));
   assert.ok(content.includes('aria-label="30 Nov 2026: Selesai dipinjam"'));
-  assert.ok(content.includes('pd-cal-range-band'), 'Tanggal di antara start dan end harus di-highlight pita rentang');
+  assert.ok(content.includes('bg-zinc-200'), 'Tanggal di antara start dan end harus di-highlight pita rentang');
 
   // Memundurkan tanggal selesai dari 30 Nov menjadi 29 Nov menjaga 27 Nov tetap terpilih
   const shrinkTo29 = calendar.dispatch({ type: 'pilih-tanggal', payload: '2026-11-29' });
@@ -405,18 +413,9 @@ test('RangeCalendar: memilih tanggal lebih akhir dulu lalu tanggal lebih awal ot
   assert.equal(calendar.state.selesai, '2026-11-29');
 
   content = root.querySelector('#calendar-content').innerHTML;
-  // Verifikasi keterangan tanggal rata kiri & 2 baris (tanggal pinjam di atas, barang disiapkan di bawah)
-  assert.ok(content.includes('text-left'), 'Keterangan status tanggal harus rata kiri');
   assert.match(
     content,
-    /<span class="block text-zinc-700">Pinjam 27 Nov 2026 - 29 Nov 2026\.<\/span>\s*<span class="mt-0\.5 block text-zinc-500">Barang disiapkan 26 Nov 2026\.<\/span>/
+    /<p class="text-\[11px\] font-medium leading-relaxed text-zinc-600" aria-live="polite">\s*<span class="block text-zinc-700">\s*Pinjam 27 Nov 2026 - 29 Nov 2026\.\s*<\/span>\s*<span class="mt-0\.5 block text-zinc-500">Barang disiapkan 26 Nov 2026\.<\/span>/
   );
-  // Verifikasi tombol Reset memiliki ukuran h-9 & efek hover latar abu-abu tanpa hover:bg-accent
-  const resetBtnMatch = content.match(/<button[^>]*data-action="reset-pilihan"[^>]*>/);
-  assert.ok(resetBtnMatch);
-  assert.ok(resetBtnMatch[0].includes('h-9'));
-  assert.ok(resetBtnMatch[0].includes('px-3'));
-  assert.ok(resetBtnMatch[0].includes('hover:bg-zinc-100'));
-  assert.ok(resetBtnMatch[0].includes('hover:text-zinc-900'));
-  assert.equal(resetBtnMatch[0].includes('hover:bg-accent'), false);
+  assert.equal(content.includes('data-action="reset-pilihan"'), false);
 });

@@ -10,19 +10,45 @@ export const MAKS_FOTO_BYTES = 2 * 1024 * 1024; // 2 MB
 export const FOTO_MIME_TYPES = ['image/jpeg', 'image/png'];
 
 /**
- * Validasi nama barang inventaris.
- * Wajib diisi, maksimal 100 karakter.
+ * Normalisasi nama barang: hapus spasi tepi dan rapatkan spasi ganda di tengah
+ * tanpa mengubah kapitalisasi yang diketik pengguna.
  *
  * @param {string} nama
+ * @returns {string}
+ */
+export function normalizeNamaBarang(nama) {
+  if (typeof nama !== 'string') return '';
+  return nama.trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Validasi nama barang inventaris.
+ * Wajib diisi, maksimal 100 karakter, dan unik per OKI (case-insensitive) jika daftar diberikan.
+ *
+ * @param {string} nama
+ * @param {{ daftar?: Array<{ idInventaris?: string|number, namaBarang?: string, deletedAt?: string|null }>, idDiabaikan?: string|number|null }} [options]
  * @returns {string|null} Pesan error atau null jika valid
  */
-export function validateNamaBarang(nama) {
-  if (typeof nama !== 'string' || nama.trim().length === 0) {
+export function validateNamaBarang(nama, { daftar = [], idDiabaikan = null } = {}) {
+  const trimmed = normalizeNamaBarang(nama);
+  if (trimmed.length === 0) {
     return 'Nama barang wajib diisi.';
   }
-  const trimmed = nama.trim();
   if (trimmed.length > 100) {
     return 'Nama barang maksimal 100 karakter.';
+  }
+  if (Array.isArray(daftar) && daftar.length > 0) {
+    const cleanLower = trimmed.toLowerCase();
+    const duplikat = daftar.some((it) => {
+      if (!it || it.deletedAt) return false;
+      if (idDiabaikan !== null && idDiabaikan !== undefined && idDiabaikan !== '') {
+        if (String(it.idInventaris) === String(idDiabaikan)) return false;
+      }
+      return normalizeNamaBarang(it.namaBarang || '').toLowerCase() === cleanLower;
+    });
+    if (duplikat) {
+      return 'Barang dengan nama tersebut sudah ada di inventaris OKI Anda.';
+    }
   }
   return null;
 }
@@ -121,9 +147,9 @@ export function validateFotoFile(file) {
  */
 export function validateInventarisInput(values = {}, options = {}) {
   const errors = {};
-  const { minTotal = 1 } = options;
+  const { minTotal = 1, daftar = [], idDiabaikan = null } = options;
 
-  const errNama = validateNamaBarang(values.namaBarang);
+  const errNama = validateNamaBarang(values.namaBarang, { daftar, idDiabaikan });
   if (errNama) errors.namaBarang = errNama;
 
   const jumlahVal = values.totalBarang;
@@ -151,6 +177,58 @@ export function validateInventarisInput(values = {}, options = {}) {
 
   return {
     isValid: Object.keys(errors).length === 0,
+    errors,
+  };
+}
+
+/**
+ * Filter daftar inventaris aktif milik OKI pengguna saat ini (mode mock).
+ *
+ * @param {Array<object>} list
+ * @param {string|number|null} myOki
+ * @param {string|null} myOkiNama
+ * @returns {Array<object>}
+ */
+export function filterInventarisMilikOki(list = [], myOki = null, myOkiNama = null) {
+  if (!Array.isArray(list)) return [];
+  return list.filter((it) => {
+    if (!it || it.deletedAt) return false;
+    if (myOki && String(it.idOrganisasi) === String(myOki)) return true;
+    if (myOkiNama && it.namaOrganisasi && it.namaOrganisasi.toLowerCase() === myOkiNama.toLowerCase()) return true;
+    if (myOki && it.namaOrganisasi && it.namaOrganisasi.toLowerCase() === String(myOki).toLowerCase()) return true;
+    return false;
+  });
+}
+
+/**
+ * Petakan hasil validateInventarisInput menjadi payload error layanan (409/422).
+ *
+ * @param {{ errors?: Record<string, string> }} val
+ * @param {{ minTotal?: number, jumlahInput?: number }} [options]
+ * @returns {{ status: number, code: string, message: string, errors: Record<string, string> }}
+ */
+export function mapInventarisValidationError(val = {}, { minTotal = 1, jumlahInput = null } = {}) {
+  const errors = val.errors || {};
+  if (errors.totalBarang && jumlahInput !== null && jumlahInput < minTotal) {
+    return {
+      status: 409,
+      code: 'JUMLAH_KURANG_DARI_TERPAKAI',
+      message: errors.totalBarang,
+      errors,
+    };
+  }
+  if (errors.namaBarang && /sudah ada/i.test(errors.namaBarang)) {
+    return {
+      status: 409,
+      code: 'INVENTARIS_SUDAH_ADA',
+      message: errors.namaBarang,
+      errors,
+    };
+  }
+  return {
+    status: 422,
+    code: 'VALIDASI_GAGAL',
+    message: errors.totalBarang || errors.namaBarang || 'Validasi form inventaris gagal.',
     errors,
   };
 }

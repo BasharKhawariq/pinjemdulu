@@ -13,9 +13,9 @@
 | HTTP | code | Arti |
 |---|---|---|
 | 401 | `TIDAK_TERAUTENTIKASI`, `KREDENSIAL_SALAH` | token tidak valid / login gagal |
-| 403 | `BUKAN_PJ`, `HANYA_PEMINJAM`, `AKUN_NONAKTIF` | role tidak sesuai / akun nonaktif |
+| 403 | `BUKAN_PJ`, `HANYA_PEMINJAM`, `AKUN_NONAKTIF`, `BUKAN_ANGGOTA_OKI` | role / keanggotaan OKI tidak sesuai / nonaktif |
 | 404 | `NOT_FOUND` | tidak ada, atau milik OKI lain |
-| 409 | `DATA_SUDAH_ADA`, `KATEGORI_SUDAH_ADA`, `KATEGORI_DIPAKAI`, `RELASI_TERPAKAI` | konflik data |
+| 409 | `DATA_SUDAH_ADA`, `KATEGORI_SUDAH_ADA`, `INVENTARIS_SUDAH_ADA`, `KATEGORI_DIPAKAI`, `RELASI_TERPAKAI` | konflik data |
 | 422 | `VALIDASI_GAGAL` (ada `errors`), `ATURAN_BISNIS` (pesan dari database) | input / aturan bisnis |
 | 429 | `TERLALU_BANYAK_PERCOBAAN` | dibatasi |
 
@@ -31,17 +31,19 @@ Akses: **publik**, **user** (semua role), **peminjam** (hanya Peminjam), **pj** 
 | `GET /api/reset-password/cek` | query `token` | `{valid: true}`; 400 `TAUTAN_TIDAK_VALID` bila tautan salah/sudah dipakai/kedaluwarsa. Hanya memeriksa, token **tidak** dikonsumsi |
 | `POST /api/reset-password` | `token`, `passwordBaru`, `konfirmasiPassword` | `{message}` |
 
-`user` = `{nim, namaPengguna, noWhatsapp, role, isPj, idOrganisasi, organisasi:{nama, singkatan, logoUrl}}`.
+`user` = `{nim, namaPengguna, noWhatsapp, role, isPj, idOrganisasi, organisasi:{nama, singkatan, logoUrl}, organisasiList:[{idOrganisasi, nama, singkatan, logoUrl, role, isPj}]}`.
 
 ## Akun dan referensi (user)
 
 | Endpoint | Keterangan |
 |---|---|
-| `GET /api/me` | profil saat ini |
+| `GET /api/me` | profil dan OKI aktif saat ini |
+| `POST /api/auth/switch-oki` | `{ idOrganisasi }`; ganti OKI aktif dari daftar keanggotaan aktif dan terbitkan `{ token, expiresAt, user }` baru |
 | `POST /api/ubah-password` | `passwordLama`, `passwordBaru`, `konfirmasiPassword`; respons memuat token baru (token lama gugur) |
-| `POST /api/ubah-whatsapp` | `noWhatsapp` wajib diisi dan tidak boleh kosong |
+| `POST /api/ubah-nama` | `namaPengguna` wajib diisi (maks 100); respons memuat token baru |
+| `POST /api/ubah-whatsapp` | `noWhatsapp` wajib diisi dan tidak boleh kosong; respons memuat token baru |
 | `GET /api/organisasi`, `GET /api/kategori` | referensi untuk filter dan form |
-| `GET /api/badge` | angka sidebar: `pengajuanSaya` dan, untuk PJ, `pj` |
+| `GET /api/badge` | angka sidebar untuk OKI aktif: `pengajuanSaya` dan, untuk PJ, `pj` |
 
 ## Katalog dan peminjaman (user)
 
@@ -78,26 +80,27 @@ Akses: **publik**, **user** (semua role), **peminjam** (hanya Peminjam), **pj** 
 |---|---|
 | `GET /api/dashboard-pj` | kartu dashboard OKI |
 | `GET /api/kelola-inventaris` | filter `kategori`, `kondisi=Baik\|Rusak`, `ketersediaan`, `q` |
-| `POST /api/kelola-inventaris` | multipart: `namaBarang`, `idKategori`, `totalUnit` (1-999), `kondisi?`, `deskripsi?`, `foto?` |
+| `POST /api/kelola-inventaris` | multipart: `namaBarang` (unik per OKI), `idKategori`, `totalUnit` (1-999), `kondisi?`, `deskripsi?`, `foto?`; 409 `INVENTARIS_SUDAH_ADA` bila nama sudah ada di OKI sendiri |
 | `GET /api/kelola-inventaris/{id}` | detail + jadwal peminjam |
-| `PUT` atau `POST /api/kelola-inventaris/{id}` | kirim hanya field yang berubah; `hapusFoto=true` untuk menghapus foto |
+| `PUT` atau `POST /api/kelola-inventaris/{id}` | kirim hanya field yang berubah; `hapusFoto=true` untuk menghapus foto; 409 `INVENTARIS_SUDAH_ADA` bila nama bentrok di OKI sendiri |
 | `DELETE /api/kelola-inventaris/{id}` | hapus lunak; ditolak bila ada peminjaman aktif/terjadwal |
 | `GET /api/kelola-kategori` | `idKategori, namaKategori, jumlahBarang, bisaDihapus` |
 | `POST /api/kelola-kategori`, `PUT /api/kelola-kategori/{id}` | `namaKategori` (maks 30, unik tanpa beda huruf) |
-| `DELETE /api/kelola-kategori/{id}` | 409 `KATEGORI_DIPAKAI` bila masih dipakai (untuk dialog "Kategori Tidak Bisa Dihapus") |
+| `DELETE /api/kelola-kategori/{id}` | hapus lunak; 409 `KATEGORI_DIPAKAI` bila masih dipakai barang aktif (untuk dialog "Kategori Tidak Bisa Dihapus") |
 | `GET /api/kelola-peminjaman`, `.../{id}` | pengajuan untuk barang OKI sendiri; `q` mencari barang/peminjam/NIM |
 | `POST /api/kelola-peminjaman/{id}/setujui` | |
 | `POST /api/kelola-peminjaman/{id}/tolak` | `alasan` wajib |
 | `POST /api/kelola-peminjaman/{id}/pengambilan` | multipart: `tanggal`, `foto` (wajib) |
-| `GET /api/kelola-pengembalian`, `.../{id}` | status `Menunggu,Dikembalikan,Ditolak,Terlambat` |
+| `GET /api/kelola-pengembalian`, `.../{id}` | status `Menunggu,Dikembalikan,Ditolak,Terlambat`; PJ melihat `noWhatsapp` peminjam untuk pengingat |
 | `POST /api/kelola-pengembalian/{id}/setujui` | multipart: `jumlah`, `tanggal`, `kondisi` (Baik/Rusak), `foto` (wajib), `sanksi?` |
 | `POST /api/kelola-pengembalian/{id}/tolak` | `alasan` wajib |
 | `GET /api/kelola-pengajuan-pj`, `.../{id}` | pemohon dari OKI sendiri; detail memuat `lampiranUrl` |
 | `POST /api/kelola-pengajuan-pj/{id}/setujui` / `/tolak` | tolak butuh `alasan` |
 | `GET /api/kelola-pengguna` | filter `role`, `status=aktif\|nonaktif`, `q` |
-| `POST /api/kelola-pengguna` | `nim`, `namaPengguna`, `noWhatsapp` (wajib), `role?`; password awal = NIM |
-| `GET /api/kelola-pengguna/{nim}`, `PUT /api/kelola-pengguna/{nim}` | ubah `nim?`, `namaPengguna?`, `role?`, `noWhatsapp?` (jika dikirim wajib tidak kosong) |
-| `PUT /api/kelola-pengguna/{nim}/status` | `statusAkun: true\|false` |
+| `POST /api/kelola-pengguna` | `nim`, `role?`, plus `namaPengguna` & `noWhatsapp` (wajib bila NIM baru; bila NIM sudah terdaftar di OKI lain akan ditautkan ke OKI ini tanpa mengubah identitas/password existing) |
+| `GET /api/kelola-pengguna/{nim}/cek` | periksa apakah NIM sudah terdaftar di DB (`terdaftar`, `sudahDiOkiIni`, `statusDiOkiIni`, `namaPengguna`, `noWhatsapp`, `okiLain[]`) untuk autofill tambah pengguna |
+| `GET /api/kelola-pengguna/{nim}`, `PUT /api/kelola-pengguna/{nim}` | PJ hanya dapat mengubah `role` keanggotaan di OKI-nya; perubahan `nim`, `namaPengguna`, atau `noWhatsapp` ditolak `422` (`namaPengguna` & `noWhatsapp` dikelola pemilik akun di profil) |
+| `PUT /api/kelola-pengguna/{nim}/status` | `statusAkun: true\|false` (berlaku per keanggotaan OKI PJ) |
 | `GET /api/kelola-pengguna/request-password`, `.../{id}` | filter `status=Menunggu,Dikonfirmasi` |
 | `POST /api/kelola-pengguna/request-password/{id}/proses` | buat token 24 jam; respons `{tautanReset, pesan, waUrl, berlakuSampai}` (token hanya muncul sekali) |
 | `POST /api/kelola-pengguna/request-password/{id}/konfirmasi` | `pesan` (teks yang dikirim ke peminjam) |

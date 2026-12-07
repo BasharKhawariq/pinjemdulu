@@ -17,9 +17,11 @@ return [
 
     // ---- Akun & referensi (semua role)
     ['GET',  '/api/me',                           'h_me',                   'user'],
+    ['POST', '/api/auth/switch-oki',              'h_switch_oki',           'user'],
     ['POST', '/api/cek-password',                 'h_cek_password',         'user'],
     ['POST', '/api/check-password',               'h_cek_password',         'user'],
     ['POST', '/api/ubah-password',                'h_ubah_password',        'user'],
+    ['POST', '/api/ubah-nama',                    'h_ubah_nama',            'user'],
     ['POST', '/api/ubah-whatsapp',                'h_ubah_whatsapp',        'user'],
     ['GET',  '/api/organisasi',                   'h_organisasi',           'user'],
     ['GET',  '/api/kategori',                     'h_kategori_ref',         'user'],
@@ -30,6 +32,7 @@ return [
     ['GET',  '/api/inventaris/{id}/kalender',     'h_kalender',             'user'],
     ['GET',  '/api/inventaris/{id}/cek',          'h_cek_jadwal',           'user'],
     ['GET',  '/api/inventaris/{id}',              'h_katalog_detail',       'user'],
+    ['POST', '/api/peminjaman/batch',             'h_ajukan_peminjaman_batch', 'user'],
     ['POST', '/api/peminjaman',                   'h_ajukan_peminjaman',    'user'],
     ['GET',  '/api/dashboard',                    'h_dashboard',            'user'],
 
@@ -83,6 +86,7 @@ return [
     ['POST', '/api/kelola-pengguna/request-password/{id}/konfirmasi', 'h_rp_konfirmasi', 'pj'],
     ['GET',  '/api/kelola-pengguna',              'h_kuser_list',           'pj'],
     ['POST', '/api/kelola-pengguna',              'h_kuser_tambah',         'pj'],
+    ['GET',  '/api/kelola-pengguna/{nim}/cek',    'h_kuser_cek_nim',        'pj'],
     ['PUT',  '/api/kelola-pengguna/{nim}/status', 'h_kuser_status',         'pj'],
     ['GET',  '/api/kelola-pengguna/{nim}',        'h_kuser_detail',         'pj'],
     ['PUT',  '/api/kelola-pengguna/{nim}',        'h_kuser_ubah',           'pj'],

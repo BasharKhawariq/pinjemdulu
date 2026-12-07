@@ -11,6 +11,7 @@
  */
 
 import { renderIcon } from './icons.js';
+import { renderOrganisasiLogo } from './organisasi-badge.js';
 import { escapeHtml } from './html.js';
 import { getNavForRole, ROLE_LABEL, isActivePath, getInitials } from '../lib/navigation.js';
 import { ROLES } from '../lib/constants.js';
@@ -210,6 +211,164 @@ function renderSidebarNav(items, currentHash, role = '', idPrefix = 'sidebar', c
  * @param {object|null} user
  * @returns {string}
  */
+function getOkiRoleLabel(role) {
+  if (role === ROLES.PENANGGUNG_JAWAB || role === 'pj' || role === 'Penanggung Jawab') {
+    return 'PJ Inventaris';
+  }
+  if (role === ROLES.PEMINJAM || role === 'peminjam' || role === 'Peminjam') {
+    return 'Peminjam';
+  }
+  return ROLE_LABEL[role] || '';
+}
+
+function getOrgText(orgField) {
+  if (!orgField) return '';
+  if (typeof orgField === 'string') return orgField;
+  if (typeof orgField === 'object') {
+    return orgField.singkatan || orgField.namaOrganisasi || orgField.nama || '';
+  }
+  return '';
+}
+
+function renderOkiSwitcher({
+  user = null,
+  collapsed = false,
+  isDrawer = false,
+  okiMenuOpen = false,
+  okiSwitching = false,
+  okiSwitchError = '',
+} = {}) {
+  if (!user) return '';
+
+  const orgs = Array.isArray(user.organisasiList) ? user.organisasiList : [];
+  const fallbackOrgObj = user.organisasi && typeof user.organisasi === 'object' ? user.organisasi : null;
+  const fallbackOrgStr = getOrgText(user.organisasi);
+  const activeOrg =
+    orgs.find(
+      (org) =>
+        (user.idOrganisasi != null && String(org?.idOrganisasi) === String(user.idOrganisasi)) ||
+        org?.isActive === true
+    ) || {
+      idOrganisasi: user.idOrganisasi ?? fallbackOrgObj?.idOrganisasi ?? fallbackOrgObj?.id ?? null,
+      namaOrganisasi: user.organisasiNama || fallbackOrgObj?.namaOrganisasi || fallbackOrgObj?.nama || fallbackOrgStr,
+      singkatan: user.organisasiSingkatan || fallbackOrgObj?.singkatan || fallbackOrgStr,
+      logoUrl: user.organisasiLogoUrl || fallbackOrgObj?.logoUrl || null,
+      role: user.role || '',
+    };
+
+  const activeLabel = activeOrg.singkatan || activeOrg.namaOrganisasi || fallbackOrgStr || '';
+  const hasMultiOki = orgs.length > 1;
+  if (!activeLabel && !hasMultiOki) return '';
+
+  const showLabels = isDrawer || !collapsed;
+  const menuOpen = Boolean(hasMultiOki && okiMenuOpen && showLabels);
+  const activeRoleText = getOkiRoleLabel(activeOrg.role || user.role);
+  const logoHtml = renderOrganisasiLogo(activeLabel, activeOrg.logoUrl, 'h-6 w-6');
+
+  if (!hasMultiOki) {
+    return `
+      <div class="border-t border-zinc-100 px-3 py-2.5" data-testid="oki-active-badge">
+        <div
+          class="flex items-center gap-3 rounded-xl px-2 py-2"
+          title="${escapeHtml(activeOrg.namaOrganisasi || activeLabel)}"
+        >
+          <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-50 ring-1 ring-zinc-200/80">
+            ${logoHtml}
+          </span>
+          <div class="pd-sb-label min-w-0 flex-1">
+            <p class="truncate text-xs font-semibold text-zinc-900">${escapeHtml(activeLabel)}</p>
+            <p class="truncate text-[11px] font-medium text-zinc-500">OKI Aktif</p>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const optionsHtml = orgs
+    .map((org) => {
+      const orgId = String(org.idOrganisasi ?? '');
+      const isCurrent =
+        (user.idOrganisasi != null && String(user.idOrganisasi) === orgId) || org.isActive === true;
+      const shortName = org.singkatan || org.namaOrganisasi || `OKI ${orgId}`;
+      const fullName = org.namaOrganisasi || '';
+      const roleText = getOkiRoleLabel(org.role);
+      const itemLogo = renderOrganisasiLogo(shortName, org.logoUrl, 'h-5 w-5');
+
+      return `
+        <button
+          type="button"
+          data-action="select-oki"
+          data-org-id="${escapeHtml(orgId)}"
+          aria-current="${isCurrent ? 'true' : 'false'}"
+          ${okiSwitching ? 'disabled' : ''}
+          class="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors ${isCurrent ? 'bg-green-50 text-green-900' : 'text-zinc-700 hover:bg-zinc-50'} ${okiSwitching ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}"
+        >
+          <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white ring-1 ring-zinc-200/80">
+            ${itemLogo}
+          </span>
+          <span class="min-w-0 flex-1">
+            <span class="block truncate text-xs font-semibold ${isCurrent ? 'text-green-800' : 'text-zinc-900'}">${escapeHtml(shortName)}</span>
+            <span class="block truncate text-[11px] font-medium text-zinc-500">${escapeHtml(roleText || fullName)}</span>
+          </span>
+          ${isCurrent ? renderIcon('Check', 'h-4 w-4 shrink-0 text-green-600') : ''}
+        </button>
+      `;
+    })
+    .join('');
+
+  return `
+    <div class="border-t border-zinc-100 px-3 py-2.5" data-oki-switcher>
+      ${
+        menuOpen
+          ? `
+            <div
+              role="listbox"
+              aria-label="Pilih OKI Aktif"
+              class="mb-2 max-h-56 space-y-1 overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-1.5 shadow-sm"
+            >
+              ${optionsHtml}
+            </div>
+          `
+          : ''
+      }
+      ${
+        okiSwitchError && showLabels
+          ? `
+            <div role="alert" class="mb-2 rounded-xl border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] font-medium text-red-700">
+              ${escapeHtml(okiSwitchError)}
+            </div>
+          `
+          : ''
+      }
+      <button
+        type="button"
+        data-action="toggle-oki-menu"
+        data-testid="oki-switcher-trigger"
+        aria-haspopup="listbox"
+        aria-expanded="${menuOpen ? 'true' : 'false'}"
+        title="Ganti OKI (${escapeHtml(activeLabel)})"
+        ${okiSwitching ? 'disabled' : ''}
+        class="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition-colors hover:bg-zinc-50 ${okiSwitching ? 'cursor-wait opacity-70' : 'cursor-pointer'}"
+      >
+        <span class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-zinc-50 ring-1 ring-zinc-200/80">
+          ${logoHtml}
+        </span>
+        <span class="pd-sb-label min-w-0 flex-1">
+          <span class="block truncate text-xs font-semibold text-zinc-900">
+            ${okiSwitching ? 'Mengganti OKI...' : escapeHtml(activeLabel || 'Pilih OKI')}
+          </span>
+          <span class="block truncate text-[11px] font-medium text-zinc-500">
+            ${escapeHtml(activeRoleText ? `OKI Aktif • ${activeRoleText}` : 'Ganti OKI')}
+          </span>
+        </span>
+        <span class="pd-sb-trailing shrink-0 text-zinc-400">
+          ${renderIcon('ChevronsUpDown', 'h-4 w-4')}
+        </span>
+      </button>
+    </div>
+  `;
+}
+
 function renderSidebarUserCard(user) {
   const nama = user?.nama || 'Pengguna';
   const role = user?.role || '';
@@ -257,7 +416,14 @@ function renderSidebarUserCard(user) {
  * @param {{ user: object|null, currentHash: string, collapsed?: boolean }} props
  * @returns {string}
  */
-export function renderSidebar({ user = null, currentHash = '#/dashboard-peminjam', collapsed = false } = {}) {
+export function renderSidebar({
+  user = null,
+  currentHash = '#/dashboard-peminjam',
+  collapsed = false,
+  okiMenuOpen = false,
+  okiSwitching = false,
+  okiSwitchError = '',
+} = {}) {
   const items = getNavForRole(user?.role);
 
   return `
@@ -269,17 +435,27 @@ export function renderSidebar({ user = null, currentHash = '#/dashboard-peminjam
     >
       ${renderSidebarBrand(collapsed)}
       ${renderSidebarNav(items, currentHash, user?.role, 'sidebar', collapsed)}
-      ${renderSidebarUserCard(user)}
+      <div class="mt-auto">
+        ${renderOkiSwitcher({ user, collapsed, isDrawer: false, okiMenuOpen, okiSwitching, okiSwitchError })}
+        ${renderSidebarUserCard(user)}
+      </div>
     </aside>
   `;
 }
 
 /**
  * Render Mobile Drawer Sidebar + Backdrop.
- * @param {{ user: object|null, currentHash: string, open?: boolean }} props
+ * @param {{ user: object|null, currentHash: string, open?: boolean, okiMenuOpen?: boolean, okiSwitching?: boolean, okiSwitchError?: string }} props
  * @returns {string}
  */
-export function renderMobileDrawer({ user = null, currentHash = '#/dashboard-peminjam', open = false } = {}) {
+export function renderMobileDrawer({
+  user = null,
+  currentHash = '#/dashboard-peminjam',
+  open = false,
+  okiMenuOpen = false,
+  okiSwitching = false,
+  okiSwitchError = '',
+} = {}) {
   const items = getNavForRole(user?.role);
 
   return `
@@ -330,7 +506,10 @@ export function renderMobileDrawer({ user = null, currentHash = '#/dashboard-pem
       </div>
 
       ${renderSidebarNav(items, currentHash, user?.role, 'drawer')}
-      ${renderSidebarUserCard(user)}
+      <div class="mt-auto">
+        ${renderOkiSwitcher({ user, collapsed: false, isDrawer: true, okiMenuOpen, okiSwitching, okiSwitchError })}
+        ${renderSidebarUserCard(user)}
+      </div>
     </aside>
   `;
 }

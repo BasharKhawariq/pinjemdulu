@@ -50,6 +50,10 @@ function getInventarisItems() {
   return store.load(INVENTARIS_STORE_KEY, () => mockInventaris);
 }
 
+function isAktifKategori(k) {
+  return Boolean(k && !k.deletedAt);
+}
+
 /**
  * Reset state kategori ke data awal mock.
  */
@@ -77,7 +81,7 @@ export async function getKategori() {
 
   await delay(60);
   const list = store.load(KATEGORI_STORE_KEY, () => mockKategori.map((k) => ({ ...k })));
-  return list.map((k) => ({
+  return list.filter(isAktifKategori).map((k) => ({
     idKategori: k.idKategori,
     namaKategori: k.namaKategori,
   }));
@@ -103,7 +107,9 @@ export async function getKategoriDenganJumlah() {
   }
 
   await delay(60);
-  const kategories = store.load(KATEGORI_STORE_KEY, () => mockKategori.map((k) => ({ ...k })));
+  const kategories = store
+    .load(KATEGORI_STORE_KEY, () => mockKategori.map((k) => ({ ...k })))
+    .filter(isAktifKategori);
   const inventarisList = getInventarisItems();
 
   const withCount = kategories.map((k) => {
@@ -112,6 +118,8 @@ export async function getKategoriDenganJumlah() {
       idKategori: k.idKategori,
       namaKategori: k.namaKategori,
       totalBarang,
+      jumlahBarang: totalBarang,
+      bisaDihapus: totalBarang === 0,
     };
   });
 
@@ -140,13 +148,14 @@ export async function createKategori(userOrNama, namaOptional) {
   }
 
   if (!isMockEnabled()) {
+    const cleanNama = normalizeNamaKategori(rawNama);
     const res = await apiFetch('/api/kelola-kategori', {
       method: 'POST',
-      body: { namaKategori: String(rawNama).trim() },
+      body: { namaKategori: cleanNama },
     });
     return {
       idKategori: res.idKategori,
-      namaKategori: res.namaKategori || String(rawNama).trim(),
+      namaKategori: res.namaKategori || cleanNama,
     };
   }
 
@@ -158,7 +167,7 @@ export async function createKategori(userOrNama, namaOptional) {
 
   const list = store.load(KATEGORI_STORE_KEY, () => mockKategori.map((k) => ({ ...k })));
 
-  const val = validateNamaKategori(rawNama, { daftar: list });
+  const val = validateNamaKategori(rawNama, { daftar: list.filter(isAktifKategori) });
   if (!val.isValid) {
     if (val.error.includes('sudah ada')) {
       throwError({
@@ -215,13 +224,14 @@ export async function createKategori(userOrNama, namaOptional) {
 export async function updateKategori(user, idKategori, namaBaru) {
   if (!isMockEnabled()) {
     const cleanId = String(idKategori).replace(/\D/g, '') || idKategori;
+    const cleanNama = normalizeNamaKategori(namaBaru);
     const res = await apiFetch(`/api/kelola-kategori/${cleanId}`, {
       method: 'PUT',
-      body: { namaKategori: String(namaBaru).trim() },
+      body: { namaKategori: cleanNama },
     });
     return {
       idKategori: Number(cleanId),
-      namaKategori: String(namaBaru).trim(),
+      namaKategori: cleanNama,
       ...res,
     };
   }
@@ -230,7 +240,7 @@ export async function updateKategori(user, idKategori, namaBaru) {
   checkPJRole(user);
 
   const list = store.load(KATEGORI_STORE_KEY, () => mockKategori.map((k) => ({ ...k })));
-  const item = list.find((k) => String(k.idKategori) === String(idKategori));
+  const item = list.find((k) => String(k.idKategori) === String(idKategori) && isAktifKategori(k));
 
   if (!item) {
     throwError({
@@ -240,7 +250,10 @@ export async function updateKategori(user, idKategori, namaBaru) {
     });
   }
 
-  const val = validateNamaKategori(namaBaru, { daftar: list, idDiabaikan: idKategori });
+  const val = validateNamaKategori(namaBaru, {
+    daftar: list.filter(isAktifKategori),
+    idDiabaikan: idKategori,
+  });
   if (!val.isValid) {
     if (val.error.includes('sudah ada')) {
       throwError({
@@ -322,9 +335,9 @@ export async function deleteKategori(user, idKategori) {
   checkPJRole(user);
 
   const list = store.load(KATEGORI_STORE_KEY, () => mockKategori.map((k) => ({ ...k })));
-  const idx = list.findIndex((k) => String(k.idKategori) === String(idKategori));
+  const target = list.find((k) => String(k.idKategori) === String(idKategori) && isAktifKategori(k));
 
-  if (idx === -1) {
+  if (!target) {
     throwError({
       status: 404,
       code: 'KATEGORI_TIDAK_DITEMUKAN',
@@ -332,7 +345,7 @@ export async function deleteKategori(user, idKategori) {
     });
   }
 
-  // Periksa apakah kategori masih digunakan oleh barang inventaris mana pun
+  // Periksa apakah kategori masih digunakan oleh barang inventaris aktif
   const inventarisList = getInventarisItems();
   const jumlahPenggunaan = hitungPenggunaan(idKategori, inventarisList);
 
@@ -347,8 +360,9 @@ export async function deleteKategori(user, idKategori) {
     });
   }
 
-  const [removed] = list.splice(idx, 1);
+  // Soft delete agar riwayat barang terhapus yang pernah memakai kategori tetap utuh
+  target.deletedAt = new Date().toISOString();
   store.save(KATEGORI_STORE_KEY, list);
 
-  return { success: true, idKategori: removed.idKategori };
+  return { success: true, idKategori: target.idKategori };
 }

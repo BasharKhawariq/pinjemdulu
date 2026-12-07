@@ -40,8 +40,14 @@ test('pages-dashboard-pj: render merender sapaan PJ, kartu ringkasan, tabel Peng
   assert.ok(html.includes('Kelola Peminjaman'));
   assert.ok(html.includes('Kelola Pengembalian'));
   assert.ok(html.includes('Pengajuan Saya'));
+  assert.ok(html.includes('Pengajuan Peminjaman'));
+  assert.ok(html.includes('Inventaris Rusak'));
+  assert.ok(html.includes('Total Unit Inventaris'));
+  assert.ok(html.includes('Persetujuan Pengajuan PJ'));
   assert.ok(html.includes('data-action="switch-management-tab"'));
   assert.ok(html.includes('data-action="switch-tab"'));
+  assert.ok(html.includes('xl:grid-cols-[minmax(0,1fr)_220px]'));
+  assert.ok(html.includes('<th class="px-4 py-4 text-center font-semibold">Tanggal Pengambilan</th>'));
   assert.ok(html.includes('data-card-list'), 'Dashboard PJ menampilkan daftar card untuk mobile');
   assert.ok(html.includes('hidden w-full overflow-x-auto md:block'), 'Tabel desktop tetap tersedia');
 });

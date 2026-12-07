@@ -53,6 +53,12 @@ function getDaysInMonth(year, month1Based) {
  * @param {number} [params.jumlahPinjam=1] Jumlah unit yang diajukan
  * @param {number} [params.totalBarang=1] Total ketersediaan fisik barang
  * @param {Array<object>} [params.bookings=[]] Daftar peminjaman aktif
+ * @param {((iso: string, baseCtx: object) => object)|null} [params.statusFor=null]
+ *   Resolver status hari opsional (mis. irisan kuota beberapa barang di keranjang).
+ *   Jika tidak diberikan, memakai `getDayStatus` (perilaku form satu barang).
+ * @param {string|number|null|undefined} [params.maxEndDateOverride=undefined]
+ *   Nilai `maxEndDate` eksplisit untuk fase memilih tanggal selesai (mis. batas
+ *   gabungan beberapa barang). `undefined` memakai perhitungan default.
  * @returns {{ label: string, weeks: Array<Array<object>> }}
  */
 export function buildMonthModel({
@@ -65,6 +71,8 @@ export function buildMonthModel({
   jumlahPinjam = 1,
   totalBarang = 1,
   bookings = [],
+  statusFor = null,
+  maxEndDateOverride = undefined,
 }) {
   // Normalisasi bulan (1-based: 1 = Jan ... 12 = Des, toleransi 0 = Jan)
   const m = month === 0 ? 1 : Number(month) || 1;
@@ -79,11 +87,14 @@ export function buildMonthModel({
   // Hitung maxEndDate SEKALI saja jika dalam fase memilih tanggal kembali
   let maxEndDate = null;
   if (currentPhase === 'end' && start) {
-    maxEndDate = getMaxEndDate(start, activeBookings, {
-      totalBarang: total,
-      jumlah: q,
-      today,
-    });
+    maxEndDate =
+      maxEndDateOverride !== undefined
+        ? maxEndDateOverride
+        : getMaxEndDate(start, activeBookings, {
+            totalBarang: total,
+            jumlah: q,
+            today,
+          });
   }
 
   const selectionCtx = {
@@ -117,13 +128,15 @@ export function buildMonthModel({
   const totalGridDays = mondayOffset + daysInThisMonth + paddingEnd;
 
   // Pre-calculate statusMap SEKALI untuk seluruh hari di grid
+  const resolveStatus =
+    typeof statusFor === 'function' ? statusFor : (iso) => getDayStatus(iso, selectionCtx);
   const statusMap = new Map();
   const currentDate = new Date(gridStartDate.getTime());
 
   for (let i = 0; i < totalGridDays; i++) {
     const iso = dateToISO(currentDate);
     if (iso) {
-      statusMap.set(iso, getDayStatus(iso, selectionCtx));
+      statusMap.set(iso, resolveStatus(iso, selectionCtx));
     }
     currentDate.setDate(currentDate.getDate() + 1);
   }

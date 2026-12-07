@@ -177,3 +177,125 @@ test('pages-pengembalian: buka, kirim, dan tutup modal ajukan kembali tidak me-r
     globalThis.window = prevWindow;
   }
 });
+
+test('pages-pengembalian: baris berstatus terlambat menampilkan tombol ajukan pengembalian dan dapat dikirim', async () => {
+  resetMockPeminjaman();
+
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  };
+
+  function makeClassList() {
+    const set = new Set(['hidden']);
+    return {
+      add: (c) => set.add(c),
+      remove: (c) => set.delete(c),
+      contains: (c) => set.has(c),
+    };
+  }
+
+  function makeDialog(id, titleId) {
+    const errorEl = { textContent: '', classList: makeClassList() };
+    const titleEl = { textContent: '' };
+    const descEl = { textContent: '' };
+    const buttons = {
+      'close-return-dialog': { disabled: false, textContent: 'Kembali' },
+      'submit-return-again': { disabled: false, textContent: 'Kirim' },
+    };
+    return {
+      id,
+      open: false,
+      titleEl,
+      descEl,
+      showModal() {
+        this.open = true;
+      },
+      close() {
+        this.open = false;
+      },
+      querySelector(sel) {
+        if (sel === `#${titleId}`) return titleEl;
+        if (sel === 'p.text-slate-500') return descEl;
+        if (sel === '[data-return-error]') return errorEl;
+        for (const [k, v] of Object.entries(buttons)) {
+          if (sel.includes(k)) return v;
+        }
+        return null;
+      },
+    };
+  }
+
+  const confirmDlg = makeDialog('dialog-pengembalian-konfirmasi', 'dialog-pengembalian-konfirmasi-title');
+  const successDlg = makeDialog('dialog-pengembalian-sukses', 'dialog-pengembalian-sukses-title');
+  const tableBody = { innerHTML: '' };
+  const cardList = { innerHTML: '' };
+  const pagination = { innerHTML: '' };
+  const tabs = { innerHTML: '' };
+  const listTitle = { textContent: '' };
+  const listeners = new Map();
+
+  const root = {
+    _html: PengembalianPage.render(),
+    get innerHTML() {
+      return this._html;
+    },
+    set innerHTML(val) {
+      this._html = val;
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    querySelector(sel) {
+      if (sel === '[data-table-body]') return tableBody;
+      if (sel === '[data-card-list]') return cardList;
+      if (sel === '[data-pagination]') return pagination;
+      if (sel === '[data-tabs]') return tabs;
+      if (sel === '[data-list-title]') return listTitle;
+      if (sel === '#dialog-pengembalian-konfirmasi') return confirmDlg;
+      if (sel === '#dialog-pengembalian-sukses') return successDlg;
+      return null;
+    },
+  };
+
+  const dispatchClick = async ({ tab = null, returnAgainId = null, action = null } = {}) => {
+    const target = {
+      closest(sel) {
+        if (sel === '[data-tab]' && tab) return { dataset: { tab } };
+        if (sel === '[data-return-again]' && returnAgainId) return { dataset: { returnAgain: returnAgainId } };
+        if (sel === '[data-action]' && action) return { dataset: { action } };
+        return null;
+      },
+    };
+    for (const fn of [...(listeners.get('click') || [])]) {
+      await fn({ target });
+    }
+  };
+
+  try {
+    await PengembalianPage.mount(root, {});
+    await dispatchClick({ tab: 'terlambat' });
+
+    assert.ok(tableBody.innerHTML.includes('data-return-again="pinjam-12"'), 'tabel terlambat harus memiliki tombol ajukan pengembalian');
+    assert.ok(cardList.innerHTML.includes('data-return-again="pinjam-12"'), 'kartu mobile terlambat harus memiliki tombol ajukan pengembalian');
+
+    await dispatchClick({ returnAgainId: 'pinjam-12' });
+    assert.equal(confirmDlg.open, true);
+    assert.equal(confirmDlg.titleEl.textContent, 'Ajukan Pengembalian?');
+
+    await dispatchClick({ action: 'submit-return-again' });
+    assert.equal(confirmDlg.open, false);
+    assert.equal(successDlg.open, true);
+    assert.equal(successDlg.titleEl.textContent, 'Pengembalian Berhasil Dikirim!');
+    assert.equal(tableBody.innerHTML.includes('data-return-again="pinjam-12"'), false, 'baris berpindah dari tab Terlambat setelah diajukan');
+  } finally {
+    PengembalianPage.unmount(root);
+    globalThis.window = prevWindow;
+  }
+});

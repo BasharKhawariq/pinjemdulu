@@ -186,8 +186,8 @@ function buatGalat(status, code, message) {
 }
 
 /**
- * Peminjam mengajukan pengembalian untuk barang yang sedang dipinjam.
- * Status berubah dari "sedang_dipinjam" menjadi "menunggu_pengembalian".
+ * Peminjam mengajukan pengembalian untuk barang yang sedang dipinjam atau terlambat.
+ * Status berubah menjadi "menunggu_pengembalian".
  * @param {string|number} id
  */
 export async function ajukanPengembalian(id) {
@@ -206,8 +206,16 @@ export async function ajukanPengembalian(id) {
   if (user?.nim && ownerNim && String(user.nim) !== String(ownerNim) && !isDefaultMock) {
     throw buatGalat(403, 'BUKAN_PEMILIK', 'Anda tidak berhak mengajukan pengembalian ini.');
   }
-  if (row.status !== STATUS_PEMINJAMAN.DIPINJAM && row.status !== STATUS_PEMINJAMAN.DITOLAK) {
-    throw buatGalat(409, 'BUKAN_SEDANG_DIPINJAM', 'Hanya barang yang sedang dipinjam yang dapat diajukan pengembaliannya.');
+  const normalizedStatus = String(row.status || '').trim().toLowerCase();
+  const canReturn =
+    row.status === STATUS_PEMINJAMAN.DIPINJAM ||
+    normalizedStatus === 'dipinjam' ||
+    row.status === STATUS_PEMINJAMAN.TERLAMBAT ||
+    normalizedStatus === 'terlambat' ||
+    row.status === STATUS_PEMINJAMAN.DITOLAK ||
+    normalizedStatus === 'ditolak';
+  if (!canReturn) {
+    throw buatGalat(409, 'BUKAN_SEDANG_DIPINJAM', 'Hanya barang yang sedang dipinjam atau terlambat yang dapat diajukan pengembaliannya.');
   }
   row.status = STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN;
   row.alasanPenolakan = null;

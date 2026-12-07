@@ -1,28 +1,89 @@
 /**
- * store.js — Pembungkus penyimpanan lokal (localStorage) dengan fallback ke memori
- * untuk lingkungan tanpa DOM / Node.js test runner.
+ * store.js — Pembungkus penyimpanan lokal (localStorage) & sesi tab (sessionStorage)
+ * dengan fallback ke memori untuk lingkungan tanpa DOM / Node.js test runner.
  * Semua kunci diawali 'pd:v1:'.
  */
 
 const KEY_PREFIX = 'pd:v1:';
-const memoryStore = new Map();
+const memoryStores = {
+  local: new Map(),
+  session: new Map(),
+};
 
-function isLocalStorageAvailable() {
-  if (typeof window === 'undefined' || typeof localStorage === 'undefined') {
-    return false;
+function getMemoryStore(storageType = 'local') {
+  return storageType === 'session' ? memoryStores.session : memoryStores.local;
+}
+
+function getWebStorage(storageType = 'local') {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const prop = storageType === 'session' ? 'sessionStorage' : 'localStorage';
+  let candidate = null;
+  try {
+    candidate = window[prop] ?? globalThis?.[prop] ?? null;
+  } catch {
+    return null;
+  }
+  if (!candidate) {
+    return null;
   }
   try {
     const probe = '__pd_probe__';
-    localStorage.setItem(probe, '1');
-    localStorage.removeItem(probe);
-    return true;
+    candidate.setItem(probe, '1');
+    candidate.removeItem(probe);
+    return candidate;
   } catch {
-    return false;
+    return null;
   }
 }
 
 /**
- * Muat data dari penyimpanan.
+ * Muat data dari penyimpanan tertentu ('local' | 'session').
+ * Jika belum ada dan `seed` diberikan, simpan dan kembalikan nilai `seed`.
+ *
+ * @param {'local'|'session'} storageType
+ * @param {string} key
+ * @param {any|(() => any)} [seed]
+ * @returns {any}
+ */
+export function loadFrom(storageType, key, seed) {
+  const fullKey = `${KEY_PREFIX}${key}`;
+  const storage = getWebStorage(storageType);
+  const mem = getMemoryStore(storageType);
+
+  if (storage) {
+    try {
+      const raw = storage.getItem(fullKey);
+      if (raw !== null) {
+        return JSON.parse(raw);
+      }
+      if (seed !== undefined) {
+        const val = typeof seed === 'function' ? seed() : seed;
+        saveTo(storageType, key, val);
+        return val;
+      }
+      return null;
+    } catch {
+      // jika parsing gagal, fallback
+    }
+  }
+
+  if (mem.has(fullKey)) {
+    return mem.get(fullKey);
+  }
+
+  if (seed !== undefined) {
+    const val = typeof seed === 'function' ? seed() : seed;
+    saveTo(storageType, key, val);
+    return val;
+  }
+
+  return null;
+}
+
+/**
+ * Muat data dari penyimpanan lokal.
  * Jika belum ada dan `seed` diberikan, simpan dan kembalikan nilai `seed`.
  *
  * @param {string} key
@@ -30,35 +91,7 @@ function isLocalStorageAvailable() {
  * @returns {any}
  */
 export function load(key, seed) {
-  const fullKey = `${KEY_PREFIX}${key}`;
-
-  if (isLocalStorageAvailable()) {
-    try {
-      const raw = localStorage.getItem(fullKey);
-      if (raw !== null) {
-        return JSON.parse(raw);
-      }
-      if (seed !== undefined) {
-        const val = typeof seed === 'function' ? seed() : seed;
-        save(key, val);
-        return val;
-      }
-    } catch {
-      // jika parsing gagal, fallback
-    }
-  }
-
-  if (memoryStore.has(fullKey)) {
-    return memoryStore.get(fullKey);
-  }
-
-  if (seed !== undefined) {
-    const val = typeof seed === 'function' ? seed() : seed;
-    save(key, val);
-    return val;
-  }
-
-  return null;
+  return loadFrom('local', key, seed);
 }
 
 /**
@@ -79,18 +112,21 @@ export function isQuotaExceededError(err) {
 }
 
 /**
- * Simpan data ke penyimpanan.
+ * Simpan data ke penyimpanan tertentu ('local' | 'session').
  *
+ * @param {'local'|'session'} storageType
  * @param {string} key
  * @param {any} value
  * @returns {any}
  */
-export function save(key, value) {
+export function saveTo(storageType, key, value) {
   const fullKey = `${KEY_PREFIX}${key}`;
+  const storage = getWebStorage(storageType);
+  const mem = getMemoryStore(storageType);
 
-  if (isLocalStorageAvailable()) {
+  if (storage) {
     try {
-      localStorage.setItem(fullKey, JSON.stringify(value));
+      storage.setItem(fullKey, JSON.stringify(value));
     } catch (err) {
       if (isQuotaExceededError(err)) {
         const error = new Error(
@@ -104,27 +140,68 @@ export function save(key, value) {
     }
   }
 
-  memoryStore.set(fullKey, value);
+  mem.set(fullKey, value);
   return value;
 }
 
 /**
- * Hapus data dari penyimpanan berdasarkan kunci.
+ * Simpan data ke penyimpanan lokal.
  *
  * @param {string} key
+ * @param {any} value
+ * @returns {any}
  */
-export function remove(key) {
-  const fullKey = `${KEY_PREFIX}${key}`;
+export function save(key, value) {
+  return saveTo('local', key, value);
+}
 
-  if (isLocalStorageAvailable()) {
+/**
+ * Hapus data dari penyimpanan tertentu ('local' | 'session') berdasarkan kunci.
+ *
+ * @param {'local'|'session'} storageType
+ * @param {string} key
+ */
+export function removeFrom(storageType, key) {
+  const fullKey = `${KEY_PREFIX}${key}`;
+  const storage = getWebStorage(storageType);
+  const mem = getMemoryStore(storageType);
+
+  if (storage) {
     try {
-      localStorage.removeItem(fullKey);
+      storage.removeItem(fullKey);
     } catch {
       // abaikan
     }
   }
 
-  memoryStore.delete(fullKey);
+  mem.delete(fullKey);
+}
+
+/**
+ * Hapus data dari penyimpanan lokal berdasarkan kunci.
+ *
+ * @param {string} key
+ */
+export function remove(key) {
+  removeFrom('local', key);
+}
+
+function clearPrefixedKeys(storage) {
+  if (!storage) return;
+  try {
+    const toRemove = [];
+    for (let i = 0; i < storage.length; i++) {
+      const k = storage.key(i);
+      if (k && k.startsWith(KEY_PREFIX)) {
+        toRemove.push(k);
+      }
+    }
+    for (const k of toRemove) {
+      storage.removeItem(k);
+    }
+  } catch {
+    // abaikan
+  }
 }
 
 /**
@@ -132,22 +209,8 @@ export function remove(key) {
  * Mengembalikan penyimpanan ke kondisi kosong (sehingga panggilan load berikutnya memakai seed).
  */
 export function reset() {
-  if (isLocalStorageAvailable()) {
-    try {
-      const toRemove = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(KEY_PREFIX)) {
-          toRemove.push(k);
-        }
-      }
-      for (const k of toRemove) {
-        localStorage.removeItem(k);
-      }
-    } catch {
-      // abaikan
-    }
-  }
-
-  memoryStore.clear();
+  clearPrefixedKeys(getWebStorage('local'));
+  clearPrefixedKeys(getWebStorage('session'));
+  memoryStores.local.clear();
+  memoryStores.session.clear();
 }

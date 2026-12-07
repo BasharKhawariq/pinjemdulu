@@ -75,7 +75,7 @@ export function hitungPenggunaan(kategoriId, inventarisList = []) {
   const targetId = String(kategoriId);
 
   return inventarisList.reduce((acc, item) => {
-    if (item && String(item.idKategori) === targetId) {
+    if (item && !item.deletedAt && String(item.idKategori) === targetId) {
       return acc + 1;
     }
     return acc;

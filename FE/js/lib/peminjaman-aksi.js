@@ -9,13 +9,18 @@ function normalizeStatus(status) {
 }
 
 /**
- * Pengembalian hanya bisa diajukan saat barang sedang dipinjam.
+ * Pengembalian bisa diajukan saat barang sedang dipinjam atau berstatus terlambat.
  * @param {string} status
  * @returns {boolean}
  */
 export function canAjukanPengembalian(status) {
   const normalized = normalizeStatus(status);
-  return normalized === normalizeStatus(STATUS_PEMINJAMAN.DIPINJAM) || normalized === 'dipinjam';
+  return (
+    normalized === normalizeStatus(STATUS_PEMINJAMAN.DIPINJAM) ||
+    normalized === 'dipinjam' ||
+    normalized === normalizeStatus(STATUS_PEMINJAMAN.TERLAMBAT) ||
+    normalized === 'terlambat'
+  );
 }
 
 /**

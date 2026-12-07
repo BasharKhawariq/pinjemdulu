@@ -16,6 +16,11 @@ import {
   getMinTotalBarang,
   hasActiveBookings,
 } from '../lib/inventaris-form.js';
+import {
+  normalizeNamaBarang,
+  filterInventarisMilikOki,
+  mapInventarisValidationError,
+} from '../lib/inventaris-form-validation.js';
 import { normalizeKondisi } from '../lib/kondisi.js';
 import { isDeskripsiKosong } from '../lib/deskripsi.js';
 
@@ -464,10 +469,11 @@ export async function createInventaris(user, payload) {
     const hasFile = (typeof File !== 'undefined' && payload.fotoFile instanceof File) || (typeof File !== 'undefined' && payload.foto instanceof File);
     const hasDataUrl = typeof payload.thumbnail === 'string' && payload.thumbnail.startsWith('data:');
 
+    const cleanNama = normalizeNamaBarang(payload.namaBarang);
     let body;
     if (hasFile || hasDataUrl) {
       body = new FormData();
-      body.set('namaBarang', String(payload.namaBarang || '').trim());
+      body.set('namaBarang', cleanNama);
       body.set('idKategori', String(katId));
       body.set('totalUnit', String(totalUnit));
       body.set('kondisi', kond);
@@ -479,7 +485,7 @@ export async function createInventaris(user, payload) {
       }
     } else {
       body = {
-        namaBarang: String(payload.namaBarang || '').trim(),
+        namaBarang: cleanNama,
         idKategori: katId,
         totalUnit,
         kondisi: kond,
@@ -506,18 +512,14 @@ export async function createInventaris(user, payload) {
     });
   }
 
-  const val = validateInventarisInput(payload);
-  if (!val.isValid) {
-    throwError({
-      status: 422,
-      code: 'VALIDASI_GAGAL',
-      message: 'Validasi form inventaris gagal.',
-      errors: val.errors,
-    });
-  }
-
   const myOki = ambilIdOrganisasiUser(user) || 'oki-1';
   const myOkiNama = ambilNamaOrganisasiUser(user) || 'BEM FT';
+  const sameOkiItems = filterInventarisMilikOki(mockInventaris, myOki, myOkiNama);
+
+  const val = validateInventarisInput(payload, { daftar: sameOkiItems });
+  if (!val.isValid) {
+    throwError(mapInventarisValidationError(val));
+  }
 
   const kat = mockKategori.find((k) => k.idKategori === payload.idKategori);
   const namaKat = kat?.namaKategori || 'Lainnya';
@@ -534,7 +536,7 @@ export async function createInventaris(user, payload) {
     namaKategori: namaKat,
     idOrganisasi: myOki,
     namaOrganisasi: myOkiNama,
-    namaBarang: payload.namaBarang.trim(),
+    namaBarang: normalizeNamaBarang(payload.namaBarang),
     lokasi: payload.lokasi || 'Sekretariat',
     totalBarang: total,
     sisaHariIni: total,
@@ -583,10 +585,11 @@ export async function updateInventaris(user, idInventaris, payload) {
     const hasDataUrl = typeof payload.thumbnail === 'string' && payload.thumbnail.startsWith('data:');
     const isRemoveFoto = Boolean(payload.hapusFoto || payload.removeFoto);
 
+    const cleanNama = payload.namaBarang !== undefined ? normalizeNamaBarang(payload.namaBarang) : '';
     if (hasFile || hasDataUrl || isRemoveFoto) {
       const formData = new FormData();
-      if (payload.namaBarang !== undefined && String(payload.namaBarang).trim() !== '') {
-        formData.set('namaBarang', String(payload.namaBarang).trim());
+      if (cleanNama !== '') {
+        formData.set('namaBarang', cleanNama);
       }
       if (payload.idKategori !== undefined && katId > 0) {
         formData.set('idKategori', String(katId));
@@ -615,8 +618,8 @@ export async function updateInventaris(user, idInventaris, payload) {
       return res?.data || res;
     } else {
       const body = {};
-      if (payload.namaBarang !== undefined && String(payload.namaBarang).trim() !== '') {
-        body.namaBarang = String(payload.namaBarang).trim();
+      if (cleanNama !== '') {
+        body.namaBarang = cleanNama;
       }
       if (payload.idKategori !== undefined && katId > 0) {
         body.idKategori = katId;
@@ -678,18 +681,15 @@ export async function updateInventaris(user, idInventaris, payload) {
   const today = new Date().toISOString().slice(0, 10);
   const minTotal = getMinTotalBarang(idInventaris, bookingsAktif, today);
 
-  const val = validateInventarisInput(payload, { minTotal });
+  const sameOkiItems = filterInventarisMilikOki(mockInventaris, myOki, myOkiNama);
+  const val = validateInventarisInput(payload, {
+    minTotal,
+    daftar: sameOkiItems,
+    idDiabaikan: idInventaris,
+  });
   if (!val.isValid) {
     const jumlahInput = Number(payload.totalBarang !== undefined ? payload.totalBarang : payload.jumlahUnit);
-    const code = val.errors?.totalBarang && jumlahInput < minTotal
-      ? 'JUMLAH_KURANG_DARI_TERPAKAI'
-      : 'VALIDASI_GAGAL';
-    throwError({
-      status: code === 'JUMLAH_KURANG_DARI_TERPAKAI' ? 409 : 422,
-      code,
-      message: val.errors?.totalBarang || 'Validasi form inventaris gagal.',
-      errors: val.errors,
-    });
+    throwError(mapInventarisValidationError(val, { minTotal, jumlahInput }));
   }
 
   const kat = mockKategori.find((k) => k.idKategori === payload.idKategori);
@@ -699,7 +699,7 @@ export async function updateInventaris(user, idInventaris, payload) {
     ? (isDeskripsiKosong(payload.deskripsi) ? '' : String(payload.deskripsi).trim())
     : (payload.deskripsiBarang !== undefined ? String(payload.deskripsiBarang).trim() : inv.deskripsiBarang);
 
-  inv.namaBarang = payload.namaBarang.trim();
+  inv.namaBarang = normalizeNamaBarang(payload.namaBarang);
   inv.idKategori = payload.idKategori;
   inv.namaKategori = namaKat;
   inv.totalBarang = total;

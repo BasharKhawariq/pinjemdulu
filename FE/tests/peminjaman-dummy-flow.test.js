@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { INITIAL_MOCK_PEMINJAMAN } from '../js/data/peminjaman.js';
-import { getPeminjaman } from '../js/services/peminjaman.js';
+import { getPeminjaman, _resetPeminjamanMockState } from '../js/services/peminjaman.js';
 import { ajukanPengembalian } from '../js/services/pengembalian.js';
 import { STATUS_PEMINJAMAN } from '../js/lib/constants.js';
 import { canAjukanPengembalian, getRowActions } from '../js/lib/peminjaman-aksi.js';
 import { renderStatusChip } from '../js/ui/status-chip.js';
+import * as PeminjamanPage from '../js/pages/peminjaman.js';
 import * as KelolaPengembalianPage from '../js/pages/kelola-pengembalian.js';
 
 test('dummy data: mencakup semua status peminjaman dan pengembalian', () => {
@@ -41,9 +42,11 @@ test('dummy data: barang, tanggal, dan jumlah realistis', () => {
   }
 });
 
-test('tombol aksi: hanya status dipinjam yang memiliki aksi kembalikan', () => {
+test('tombol aksi: status dipinjam dan terlambat memiliki aksi kembalikan', () => {
   assert.deepEqual(getRowActions(STATUS_PEMINJAMAN.DIPINJAM), ['kembali', 'detail']);
   assert.equal(canAjukanPengembalian(STATUS_PEMINJAMAN.DIPINJAM), true);
+  assert.deepEqual(getRowActions(STATUS_PEMINJAMAN.TERLAMBAT), ['kembali', 'detail']);
+  assert.equal(canAjukanPengembalian(STATUS_PEMINJAMAN.TERLAMBAT), true);
 
   // Status lain hanya detail
   const nonReturnStatuses = [
@@ -51,7 +54,6 @@ test('tombol aksi: hanya status dipinjam yang memiliki aksi kembalikan', () => {
     STATUS_PEMINJAMAN.DISETUJUI,
     STATUS_PEMINJAMAN.DITOLAK,
     STATUS_PEMINJAMAN.DIKEMBALIKAN,
-    STATUS_PEMINJAMAN.TERLAMBAT,
     STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN,
   ];
 
@@ -73,6 +75,16 @@ test('alur pengembalian: ajukanPengembalian pada item dipinjam memperbarui statu
     'status berubah menjadi menunggu konfirmasi pengembalian'
   );
   assert.ok(res.tanggalPengembalian, 'tanggal pengembalian tercatat');
+});
+
+test('alur pengembalian: ajukanPengembalian pada item terlambat memperbarui status', async () => {
+  const all = await getPeminjaman();
+  const terlambatItem = all.find((r) => r.status === STATUS_PEMINJAMAN.TERLAMBAT);
+  assert.ok(terlambatItem, 'ada item berstatus terlambat');
+
+  const res = await ajukanPengembalian(terlambatItem.id);
+  assert.ok(res, 'hasil ajukan pengembalian pada status terlambat sukses');
+  assert.equal(res.status, STATUS_PEMINJAMAN.MENUNGGU_KONFIRMASI_PENGEMBALIAN);
 });
 
 test('status chip: renderStatusChip merender chip dengan kelas dan label yang sesuai', () => {
@@ -145,4 +157,88 @@ test('kelola-pengembalian: Form Pengembalian dirender sebagai halaman penuh w-fu
   );
 
   KelolaPengembalianPage.unmount();
+});
+
+test('pages-peminjaman: item berstatus terlambat tampil pada tab Dipinjam dan dapat diajukan pengembalian', async () => {
+  _resetPeminjamanMockState();
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  globalThis.document = {
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.window = {
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  };
+
+  const elements = {
+    '[data-tabs]': { innerHTML: '' },
+    '[data-table-head]': { innerHTML: '' },
+    '[data-table-body]': { innerHTML: '' },
+    '[data-card-list]': { innerHTML: '' },
+    '[data-pagination]': { innerHTML: '' },
+    '[data-list-title]': { textContent: '' },
+    '[data-detail-modal]': {
+      _html: '',
+      get innerHTML() { return this._html; },
+      set innerHTML(val) { this._html = String(val ?? ''); },
+      querySelector() { return null; },
+    },
+  };
+  const listeners = new Map();
+  const root = {
+    innerHTML: PeminjamanPage.render(),
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    querySelector(sel) {
+      return elements[sel] || null;
+    },
+    contains() {
+      return false;
+    },
+  };
+
+  const dispatchClick = async ({ tab = null, returnId = null, action = null } = {}) => {
+    const target = {
+      closest(sel) {
+        if (sel === '[data-tab]' && tab) return { dataset: { tab } };
+        if (sel === '[data-return]' && returnId) return { dataset: { return: returnId } };
+        if (sel === '[data-action]' && action) return { dataset: { action } };
+        return null;
+      },
+      matches() { return false; },
+    };
+    for (const fn of [...(listeners.get('click') || [])]) {
+      await fn({ target });
+    }
+  };
+
+  try {
+    await PeminjamanPage.mount(root, {});
+    await dispatchClick({ tab: 'dipinjam' });
+
+    assert.ok(elements['[data-table-body]'].innerHTML.includes('data-return="pinjam-12"'), 'tabel tab Dipinjam menampilkan tombol kembalikan untuk item terlambat');
+    assert.ok(elements['[data-card-list]'].innerHTML.includes('data-return="pinjam-12"'), 'kartu tab Dipinjam menampilkan tombol kembalikan untuk item terlambat');
+
+    await dispatchClick({ returnId: 'pinjam-12' });
+    assert.ok(elements['[data-detail-modal]'].innerHTML.includes('Ajukan Pengembalian?'));
+
+    await dispatchClick({ action: 'confirm-return' });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    assert.ok(elements['[data-detail-modal]'].innerHTML.includes('Pengembalian Berhasil Dikirim!'));
+    assert.equal(elements['[data-table-body]'].innerHTML.includes('data-return="pinjam-12"'), false, 'tombol kembalikan hilang setelah status berubah ke menunggu pengembalian');
+  } finally {
+    PeminjamanPage.unmount();
+    _resetPeminjamanMockState();
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  }
 });

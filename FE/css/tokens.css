@@ -67,14 +67,18 @@
   --avatar: #3571EE;
   --avatar-foreground: #FFFFFF;
 
-  --day-booked: #E7B8B0;
-  --day-booked-foreground: #7A2E22;
+  --day-booked: #F3E8FF;
+  --day-booked-foreground: #6B21A8;
   --day-buffer: #F2DFAE;
   --day-buffer-foreground: #6B5210;
   --day-blocked: #ECEEEA;
   --day-blocked-foreground: #A5ACA7;
   --day-partial: #B9863C;
   --day-partial-foreground: #FFFFFF;
+  /* Hari peminjaman yang terlambat dikembalikan (setelah endDate sampai hari ini). */
+  --day-overdue: #FECACA;
+  --day-overdue-foreground: #7F1D1D;
+  --day-overdue-stripe: rgb(220 38 38 / 0.45);
 
   /* Palet latar halaman login (Aurora Background + Gradient Mesh).
      Semua nilai merupakan turunan dari warna brand PinjemDulu

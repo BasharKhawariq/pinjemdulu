@@ -16,6 +16,7 @@ import * as KelolaPenggunaPage from './pages/kelola-pengguna.js';
 import * as KelolaInventarisFormPage from './pages/kelola-inventaris-form.js';
 import * as KelolaKategoriPage from './pages/kelola-kategori.js';
 import * as AjukanPage from './pages/ajukan.js';
+import * as KeranjangPage from './pages/keranjang.js';
 import * as PeminjamanPage from './pages/peminjaman.js';
 import * as PengembalianPage from './pages/pengembalian.js';
 import * as PengajuanPjPage from './pages/pengajuan-pj.js';
@@ -32,6 +33,7 @@ const MODULES = {
   inventaris: InventarisPage,
   detail: DetailPage,
   ajukan: AjukanPage,
+  keranjang: KeranjangPage,
   peminjaman: PeminjamanPage,
   pengembalian: PengembalianPage,
   'pengajuan-pj': PengajuanPjPage,

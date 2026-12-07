@@ -328,6 +328,7 @@ export function getPageTitle(hash = '') {
   const clean = String(hash || '').replace(/\?.*$/, '').replace(/\/$/, '') || '#/dashboard-peminjam';
   if (clean === '#/dashboard-peminjam' || clean === '#/dashboard-pj') return { title: 'Dashboard', icon: 'LayoutGrid' };
   if (clean === '#/inventaris') return { title: 'Inventaris', icon: 'Archive' };
+  if (clean === '#/keranjang') return { title: 'Keranjang', icon: 'ShoppingCart' };
   if (/^#\/inventaris\/[^/]+\/ajukan$/.test(clean)) return { title: 'Ajukan Peminjaman', icon: 'HandCoins' };
   if (/^#\/inventaris\/[^/]+$/.test(clean)) return { title: 'Inventaris', icon: 'Archive' };
   if (clean === '#/kelola/inventaris/tambah') return { title: 'Tambah Barang', icon: 'Inbox' };

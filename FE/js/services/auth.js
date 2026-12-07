@@ -2,7 +2,14 @@ import { mockUsers } from '../data/index.js';
 import { ROLES, STATUS_AKUN } from '../lib/constants.js';
 import { delay, isMockEnabled, apiFetch } from './client.js';
 import { createCaptcha as generateCaptcha, checkCaptcha } from '../lib/captcha.js';
-import { setToken, getToken, getUser, login as loginSession, logout as logoutSession } from '../state/session.js';
+import {
+  setToken,
+  getToken,
+  getUser,
+  updateUser,
+  login as loginSession,
+  expireSession,
+} from '../state/session.js';
 
 let mockUsersMutable = [...mockUsers];
 const mockCaptchaStore = new Map();
@@ -19,16 +26,64 @@ function getUsersMock() {
   return mockUsersMutable;
 }
 
+function normalizeOrganisasiItem(item, fallbackRole = null, fallbackIsPj = null) {
+  if (!item || typeof item !== 'object') return null;
+  const idOrganisasi = item.idOrganisasi ?? item.id ?? null;
+  const rawRole = item.roleAsli ?? item.role ?? fallbackRole;
+  const isPj = Boolean(
+    item.isPj ??
+    fallbackIsPj ??
+    (rawRole === 'Penanggung Jawab' || rawRole === ROLES.PENANGGUNG_JAWAB)
+  );
+  const nama = item.nama || item.namaOrganisasi || item.singkatan || '';
+  const namaOrganisasi = item.namaOrganisasi || nama;
+  const singkatan = item.singkatan || nama;
+  const roleAsli = rawRole === ROLES.PENANGGUNG_JAWAB
+    ? 'Penanggung Jawab'
+    : (rawRole === ROLES.PEMINJAM ? 'Peminjam' : (rawRole || (isPj ? 'Penanggung Jawab' : 'Peminjam')));
+
+  return {
+    ...item,
+    id: idOrganisasi,
+    idOrganisasi,
+    nama,
+    namaOrganisasi,
+    singkatan,
+    logoUrl: item.logoUrl || null,
+    role: isPj ? ROLES.PENANGGUNG_JAWAB : ROLES.PEMINJAM,
+    roleAsli,
+    isPj,
+  };
+}
+
 function sanitizeUser(raw) {
   if (!raw) return null;
-  return {
+  const isPj = Boolean(
+    raw?.isPj ??
+    (raw?.role === 'Penanggung Jawab' || raw?.role === ROLES.PENANGGUNG_JAWAB)
+  );
+  const idOrganisasi = raw.idOrganisasi ?? raw.organisasi?.idOrganisasi ?? raw.organisasi?.id ?? null;
+  const base = {
     id: raw.id,
     nama: raw.nama,
+    namaPengguna: raw.namaPengguna || raw.nama || '',
     nim: raw.nim,
+    noWhatsapp: raw.noWhatsapp || raw.no_whatsapp || '',
     email: raw.email,
+    idOrganisasi,
     organisasi: raw.organisasi,
     role: raw.role,
+    isPj,
   };
+  if (Array.isArray(raw.organisasiList)) {
+    base.organisasiList = raw.organisasiList.map((item) => normalizeOrganisasiItem(item)).filter(Boolean);
+  } else if (raw.organisasi && typeof raw.organisasi === 'object') {
+    const item = normalizeOrganisasiItem(raw.organisasi, raw.role, isPj);
+    if (item) {
+      base.organisasiList = [item];
+    }
+  }
+  return base;
 }
 
 /**
@@ -44,15 +99,31 @@ export function normalizeUser(rawUser) {
   );
 
   const rawOrg = rawUser?.organisasi;
+  const resolvedOrgId = rawUser?.idOrganisasi
+    ?? (rawOrg && typeof rawOrg === 'object' ? (rawOrg.idOrganisasi ?? rawOrg.id ?? null) : null);
+
   const org = rawOrg && typeof rawOrg === 'object' ? {
     ...rawOrg,
-    id: rawUser.idOrganisasi || rawOrg.id || rawOrg.idOrganisasi || null,
-    idOrganisasi: rawUser.idOrganisasi || rawOrg.idOrganisasi || rawOrg.id || null,
+    id: resolvedOrgId,
+    idOrganisasi: resolvedOrgId,
     nama: rawOrg.nama || rawOrg.namaOrganisasi || rawOrg.singkatan || '',
     namaOrganisasi: rawOrg.namaOrganisasi || rawOrg.nama || rawOrg.singkatan || '',
     singkatan: rawOrg.singkatan || rawOrg.nama || rawOrg.namaOrganisasi || '',
     logoUrl: rawOrg.logoUrl || null,
   } : rawOrg;
+
+  const roleAsli = rawUser?.roleAsli
+    || (rawUser?.role === ROLES.PENANGGUNG_JAWAB
+      ? 'Penanggung Jawab'
+      : (rawUser?.role === ROLES.PEMINJAM
+        ? 'Peminjam'
+        : (rawUser?.role || (isPj ? 'Penanggung Jawab' : 'Peminjam'))));
+
+  const organisasiList = Array.isArray(rawUser?.organisasiList)
+    ? rawUser.organisasiList.map((item) => normalizeOrganisasiItem(item)).filter(Boolean)
+    : (org && typeof org === 'object'
+      ? [normalizeOrganisasiItem({ ...org, idOrganisasi: resolvedOrgId, role: roleAsli, isPj })].filter(Boolean)
+      : []);
 
   return {
     ...rawUser,
@@ -62,11 +133,42 @@ export function normalizeUser(rawUser) {
     nama: rawUser?.namaPengguna || rawUser?.nama || '',
     namaPengguna: rawUser?.namaPengguna || rawUser?.nama || '',
     role: isPj ? ROLES.PENANGGUNG_JAWAB : ROLES.PEMINJAM,
-    roleAsli: rawUser?.role || (isPj ? 'Penanggung Jawab' : 'Peminjam'),
+    roleAsli,
     isPj,
-    idOrganisasi: rawUser?.idOrganisasi || (typeof rawOrg === 'object' ? rawOrg?.id : null),
+    idOrganisasi: resolvedOrgId,
     organisasi: org,
+    organisasiList,
   };
+}
+
+function applyAuthSessionResponse(res, fallbackPatch = null) {
+  const token = res?.token && typeof res.token === 'string' ? res.token : null;
+  if (res?.user) {
+    const normalized = normalizeUser(res.user);
+    if (token) {
+      normalized.token = token;
+    }
+    loginSession(normalized, token);
+    return normalized;
+  }
+
+  if (token) {
+    setToken(token);
+  }
+
+  if (fallbackPatch && typeof fallbackPatch === 'object') {
+    const currentUser = getUser();
+    if (currentUser) {
+      const updated = normalizeUser({ ...currentUser, ...fallbackPatch });
+      if (token) {
+        updated.token = token;
+      }
+      loginSession(updated, token);
+      return updated;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -173,19 +275,89 @@ export async function login(payload, passwordArg) {
     },
   });
 
-  const { token, user: rawUser } = response || {};
-  const normalizedUser = normalizeUser(rawUser);
-  if (normalizedUser && token) {
-    normalizedUser.token = token;
-  }
-
-  if (normalizedUser) {
-    loginSession(normalizedUser, token);
-  } else if (token) {
-    setToken(token);
-  }
+  const { token } = response || {};
+  const normalizedUser = applyAuthSessionResponse(response);
 
   return { user: normalizedUser, token };
+}
+
+/**
+ * Pindah ke OKI aktif lain dalam daftar keanggotaan aktif pengguna.
+ * @param {number|string} idOrganisasi
+ * @returns {Promise<{ token?: string, expiresAt?: string, user: object }>}
+ */
+export async function switchOki(idOrganisasi) {
+  if (idOrganisasi === null || idOrganisasi === undefined || String(idOrganisasi).trim() === '') {
+    const err = new Error('Organisasi tujuan wajib dipilih');
+    err.statusCode = 422;
+    err.code = 'VALIDASI_GAGAL';
+    err.errors = { idOrganisasi: 'Organisasi tujuan wajib dipilih' };
+    throw err;
+  }
+
+  if (isMockEnabled()) {
+    await delay(30);
+    const currentUser = getUser();
+    if (!currentUser) {
+      const err = new Error('Sesi tidak valid atau sudah berakhir. Silakan login kembali.');
+      err.statusCode = 401;
+      err.code = 'TIDAK_TERAUTENTIKASI';
+      throw err;
+    }
+
+    const list = Array.isArray(currentUser.organisasiList) ? currentUser.organisasiList : [];
+    const target = list.find((o) => String(o.idOrganisasi ?? o.id) === String(idOrganisasi));
+    if (!target) {
+      const err = new Error('Anda tidak terdaftar sebagai anggota pada OKI tersebut');
+      err.statusCode = 403;
+      err.code = 'BUKAN_ANGGOTA_OKI';
+      throw err;
+    }
+    if (target.statusAkun === STATUS_AKUN.NONAKTIF || target.statusAktif === false) {
+      const err = new Error('Keanggotaan Anda pada OKI tersebut nonaktif, hubungi penanggung jawab');
+      err.statusCode = 403;
+      err.code = 'AKUN_NONAKTIF';
+      throw err;
+    }
+
+    const targetId = target.idOrganisasi ?? target.id;
+    const switched = normalizeUser({
+      ...currentUser,
+      idOrganisasi: targetId,
+      role: target.roleAsli || target.role,
+      isPj: target.isPj,
+      organisasi: {
+        id: targetId,
+        idOrganisasi: targetId,
+        nama: target.nama || target.namaOrganisasi || target.singkatan || '',
+        namaOrganisasi: target.namaOrganisasi || target.nama || target.singkatan || '',
+        singkatan: target.singkatan || target.nama || '',
+        logoUrl: target.logoUrl || null,
+      },
+    });
+    const mockToken = getToken() ? `mock-token-${targetId}` : null;
+    if (mockToken) {
+      switched.token = mockToken;
+    }
+    loginSession(switched, mockToken);
+    return { token: mockToken, user: switched };
+  }
+
+  const numericId = Number(idOrganisasi);
+  if (!Number.isInteger(numericId) || numericId <= 0) {
+    const err = new Error('ID organisasi tidak valid');
+    err.statusCode = 422;
+    err.code = 'VALIDASI_GAGAL';
+    err.errors = { idOrganisasi: 'ID organisasi tidak valid' };
+    throw err;
+  }
+
+  const res = await apiFetch('/api/auth/switch-oki', {
+    method: 'POST',
+    body: { idOrganisasi: numericId },
+  });
+  const user = applyAuthSessionResponse(res);
+  return { ...res, user };
 }
 
 /**
@@ -206,7 +378,7 @@ export async function getMe() {
     const normalizedUser = normalizeUser(rawUser);
     return { user: normalizedUser };
   } catch (err) {
-    if (err?.statusCode === 401) {
+    if (err?.statusCode === 401 || (err?.statusCode === 403 && err?.code === 'AKUN_NONAKTIF')) {
       return { user: null };
     }
     throw err;
@@ -231,13 +403,18 @@ export async function checkSession() {
   try {
     const { user } = await getMe();
     if (!user) {
-      logoutSession();
+      expireSession(token);
       return null;
     }
-    return user;
+    const cached = getUser();
+    const syncedUser = cached?.token && !user.token ? { ...user, token: cached.token } : user;
+    if (!cached || JSON.stringify(cached) !== JSON.stringify(syncedUser)) {
+      updateUser(syncedUser, { dispatch: true });
+    }
+    return syncedUser;
   } catch (err) {
-    if (err?.statusCode === 401) {
-      logoutSession();
+    if (err?.statusCode === 401 || (err?.statusCode === 403 && err?.code === 'AKUN_NONAKTIF')) {
+      expireSession(token);
       return null;
     }
     throw err;
@@ -361,22 +538,61 @@ export async function ubahPassword(payload) {
     },
   });
 
-  if (res?.token) {
-    setToken(res.token);
-  }
-  if (res?.user) {
-    const normalized = normalizeUser(res.user);
-    if (res.token) normalized.token = res.token;
-    loginSession(normalized, res.token);
-  }
-
-  return res;
+  const user = applyAuthSessionResponse(res);
+  return user ? { ...res, user } : res;
 }
 
 /**
- * Layanan Ubah Nomor WhatsApp.
+ * Layanan Ubah Nama Pengguna (global untuk pemilik akun).
+ * @param {{ namaPengguna?: string, nama?: string }} payload
+ * @returns {Promise<{ message: string, namaPengguna?: string, token?: string, user?: object }>}
+ */
+export async function ubahNama(payload) {
+  const rawNama = payload?.namaPengguna ?? payload?.nama ?? '';
+  const namaStr = String(rawNama).trim();
+  if (!namaStr) {
+    const err = new Error('Nama pengguna wajib diisi');
+    err.statusCode = 422;
+    err.errors = { namaPengguna: 'Nama pengguna wajib diisi' };
+    throw err;
+  }
+  if (namaStr.length > 100) {
+    const err = new Error('Nama pengguna maksimal 100 karakter');
+    err.statusCode = 422;
+    err.errors = { namaPengguna: 'Nama pengguna maksimal 100 karakter' };
+    throw err;
+  }
+
+  if (isMockEnabled()) {
+    await delay(30);
+    const currentUser = getUser();
+    if (currentUser?.nim) {
+      mockUsersMutable
+        .filter((u) => String(u.nim || '').trim() === String(currentUser.nim).trim())
+        .forEach((u) => {
+          u.nama = namaStr;
+          u.namaPengguna = namaStr;
+        });
+    }
+    const updatedUser = currentUser
+      ? applyAuthSessionResponse(null, { nama: namaStr, namaPengguna: namaStr })
+      : null;
+    return { message: 'Nama pengguna berhasil diubah', namaPengguna: namaStr, user: updatedUser };
+  }
+
+  const res = await apiFetch('/api/ubah-nama', {
+    method: 'POST',
+    body: { namaPengguna: namaStr },
+  });
+
+  const user = applyAuthSessionResponse(res, { nama: namaStr, namaPengguna: namaStr });
+  return { ...res, user };
+}
+
+/**
+ * Layanan Ubah Nomor WhatsApp (memperbarui token JWT yang diterbitkan backend).
  * @param {{ noWhatsapp: string }} payload
- * @returns {Promise<{ message: string, noWhatsapp?: string }>}
+ * @returns {Promise<{ message: string, noWhatsapp?: string, token?: string, user?: object }>}
  */
 export async function ubahWhatsapp(payload) {
   const { noWhatsapp } = payload || {};
@@ -391,11 +607,17 @@ export async function ubahWhatsapp(payload) {
   if (isMockEnabled()) {
     await delay(30);
     const currentUser = getUser();
-    if (currentUser) {
-      currentUser.noWhatsapp = waStr;
-      loginSession(currentUser);
+    if (currentUser?.nim) {
+      mockUsersMutable
+        .filter((u) => String(u.nim || '').trim() === String(currentUser.nim).trim())
+        .forEach((u) => {
+          u.noWhatsapp = waStr;
+        });
     }
-    return { message: 'Nomor WhatsApp berhasil diubah', noWhatsapp: waStr };
+    const updatedUser = currentUser
+      ? applyAuthSessionResponse(null, { noWhatsapp: waStr })
+      : null;
+    return { message: 'Nomor WhatsApp berhasil diubah', noWhatsapp: waStr, user: updatedUser };
   }
 
   const res = await apiFetch('/api/ubah-whatsapp', {
@@ -403,13 +625,8 @@ export async function ubahWhatsapp(payload) {
     body: { noWhatsapp: waStr },
   });
 
-  const currentUser = getUser();
-  if (currentUser) {
-    currentUser.noWhatsapp = waStr;
-    loginSession(currentUser);
-  }
-
-  return res;
+  const user = applyAuthSessionResponse(res, { noWhatsapp: waStr });
+  return { ...res, user };
 }
 
 /**

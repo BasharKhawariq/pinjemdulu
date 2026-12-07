@@ -23,6 +23,31 @@ import {
  */
 
 /**
+ * Bangun konteks seleksi rentang. Bila `ctx` menyertakan validator gabungan
+ * (mis. irisan ketersediaan keranjang), validator itu dipakai apa adanya
+ * sehingga aturan tidak diduplikasi. Tanpa override, perilaku sama dengan
+ * form satu barang.
+ *
+ * @param {object} ctx
+ * @param {number} jumlah
+ * @returns {object}
+ */
+function buildSelectionContext(ctx, jumlah) {
+  const selectionCtx = createRangeSelectionContext({
+    bookings: ctx.bookings,
+    totalBarang: ctx.totalBarang,
+    jumlahPinjam: jumlah,
+    today: ctx.today,
+  });
+  if (typeof ctx.canStartOn === 'function') selectionCtx.canStartOn = ctx.canStartOn;
+  if (typeof ctx.getMaxEndDate === 'function') selectionCtx.getMaxEndDate = ctx.getMaxEndDate;
+  if (typeof ctx.isEndDateDisabled === 'function') {
+    selectionCtx.isEndDateDisabled = ctx.isEndDateDisabled;
+  }
+  return selectionCtx;
+}
+
+/**
  * Inisialisasi state awal kalender.
  *
  * @param {object} params
@@ -101,12 +126,7 @@ export function reduceCalendarAction(state, action, ctx) {
     case 'pilih-tanggal': {
       const clickedISO = payload;
       // Gunakan logika seleksi rentang yang sudah ada
-      const selectionCtx = createRangeSelectionContext({
-        bookings: ctx.bookings,
-        totalBarang: ctx.totalBarang,
-        jumlahPinjam: state.jumlah,
-        today: ctx.today,
-      });
+      const selectionCtx = buildSelectionContext(ctx, state.jumlah);
 
       const currentSelection = { start: state.mulai, end: state.selesai };
       const res = reduceRangeSelection(currentSelection, clickedISO, selectionCtx);
@@ -164,12 +184,7 @@ export function reduceCalendarAction(state, action, ctx) {
         }
       } else if (state.mulai) {
         // Jika baru pilih mulai, cek apakah mulai masih valid
-        const selectionCtx = createRangeSelectionContext({
-          bookings: ctx.bookings,
-          totalBarang: ctx.totalBarang,
-          jumlahPinjam: newJumlah,
-          today: ctx.today,
-        });
+        const selectionCtx = buildSelectionContext(ctx, newJumlah);
         const res = reduceRangeSelection({ start: null, end: null }, state.mulai, selectionCtx);
         if (!res.accepted) {
           nextState.mulai = null;

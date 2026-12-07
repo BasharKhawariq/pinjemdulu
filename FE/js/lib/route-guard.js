@@ -82,6 +82,10 @@ export function resolveRoute({ hash = '', user = null } = {}) {
     return { type: 'render', route: 'inventaris' };
   }
 
+  if (cleanHash === '#/keranjang') {
+    return { type: 'render', route: 'keranjang' };
+  }
+
   if (cleanHash === '#/pengajuan-saya/peminjaman') {
     return { type: 'render', route: 'peminjaman' };
   }

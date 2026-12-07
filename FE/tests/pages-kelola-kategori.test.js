@@ -151,6 +151,17 @@ test('renderKategoriTableContent: kategori terpakai tombol hapus disabled dan te
   assert.ok(html.includes('data-action="open-delete-dialog"'));
   assert.ok(html.includes('data-id="kat-2"'));
 
+  // Kategori dengan bisaDihapus: false tetap menonaktifkan tombol hapus
+  const lockedHtml = renderKategoriTableContent({
+    items: [{ idKategori: 'kat-9', namaKategori: 'Arsip', totalBarang: 0, bisaDihapus: false }],
+    page: 1,
+    perPage: 10,
+    total: 1,
+    totalPages: 1,
+  }).toString();
+  assert.equal(lockedHtml.includes('data-action="open-delete-dialog"'), false);
+  assert.ok(lockedHtml.includes('aria-disabled="true"'));
+
   assertNoEscapedMarkup(html, 'renderKategoriTableContent (delete button)');
 });
 

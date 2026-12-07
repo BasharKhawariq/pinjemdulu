@@ -12,6 +12,8 @@ import { getInventarisList } from '../services/inventaris.js';
 import { getKategori } from '../services/kategori.js';
 import { getOrganisasi } from '../services/organisasi.js';
 import { getInitials } from '../lib/navigation.js';
+import { normalizeKondisi } from '../lib/kondisi.js';
+import { addToKeranjang, isBarangOkiSendiri } from '../state/keranjang.js';
 import {
   filterInventaris,
   paginate,
@@ -53,13 +55,18 @@ export function renderKategoriBadge(nama = '') {
  * Render kartu tunggal inventaris.
  * @param {object} inv
  * @param {number} [index=0] Urutan kartu (untuk stagger animasi masuk).
+ * @param {{ canAddToKeranjang?: boolean }} [options]
  * @returns {import('../ui/html.js').SafeHtml}
  */
-export function renderInventarisCard(inv, index = 0) {
+export function renderInventarisCard(inv, index = 0, options = {}) {
   if (!inv) return raw('');
   const statusInfo = getStatusKetersediaan(inv);
   const hrefDetail = `#/inventaris/${encodeURIComponent(inv.idInventaris || '')}`;
   const staggerDelay = Math.min(Math.max(index, 0), 11) * 40;
+  // Tombol keranjang disembunyikan untuk barang rusak atau (bagi PJ) barang
+  // milik OKI sendiri — selaras dengan gerbang pengajuan peminjaman.
+  const canAdd = options.canAddToKeranjang !== false;
+  const showKeranjangBtn = canAdd && normalizeKondisi(inv.kondisi) !== 'rusak';
 
   const imageMarkup = inv.thumbnail
     ? html`
@@ -112,8 +119,22 @@ export function renderInventarisCard(inv, index = 0) {
         </h3>
       </div>
 
-      <!-- Tombol panah bulat di kanan bawah -->
-      <div class="mt-4 flex items-center justify-end">
+      <!-- Baris aksi bawah: tombol keranjang (kiri) & panah detail (kanan) -->
+      <div class="mt-4 flex items-center justify-between gap-2">
+        ${showKeranjangBtn
+          ? html`
+              <button
+                type="button"
+                data-action="tambah-keranjang"
+                data-id="${inv.idInventaris}"
+                class="${buttonClass({ variant: 'outline', size: 'sm' })} rounded-full gap-1.5 px-3 font-medium"
+                aria-label="Tambah ${inv.namaBarang} ke keranjang"
+              >
+                ${renderIcon('ShoppingCart', 'h-3.5 w-3.5')}
+                <span>Keranjang</span>
+              </button>
+            `
+          : html`<span></span>`}
         <span
           class="inline-flex h-9 w-9 items-center justify-center rounded-full border border-zinc-200 text-zinc-500 transition-all duration-200 group-hover:border-primary group-hover:bg-primary group-hover:text-white"
           aria-hidden="true"
@@ -329,6 +350,7 @@ export async function mount(root, ctx = {}) {
 
   let allKategori = [];
   let allOrganisasi = [];
+  let currentItems = [];
   let debounceTimer = null;
   let activeFetchToken = 0;
 
@@ -548,6 +570,7 @@ export async function mount(root, ctx = {}) {
       const items = res?.data || [];
       const total = res?.meta?.total || 0;
       const totalPages = Math.max(1, Math.ceil(total / KATALOG_DEFAULTS.LIMIT));
+      currentItems = items;
 
       if (items.length === 0) {
         const hasActiveFilters =
@@ -576,7 +599,11 @@ export async function mount(root, ctx = {}) {
         return;
       }
 
-      const cardsHtml = items.map((inv, i) => renderInventarisCard(inv, i)).join('');
+      const cardsHtml = items
+        .map((inv, i) =>
+          renderInventarisCard(inv, i, { canAddToKeranjang: !isBarangOkiSendiri(ctx.user, inv) })
+        )
+        .join('');
       const paginationHtml = renderPagination(currentPage, totalPages).toString();
 
       resultsArea.innerHTML = `
@@ -652,8 +679,47 @@ export async function mount(root, ctx = {}) {
 
   document.addEventListener('click', handleDocumentClick);
 
+  // Umpan balik singkat pada tombol setelah barang berhasil ditambahkan.
+  function flashAddedKeranjang(btn) {
+    if (!btn || btn.dataset.added === '1') return;
+    const original = btn.innerHTML;
+    btn.dataset.added = '1';
+    btn.disabled = true;
+    btn.innerHTML = `${renderIcon('Check', 'h-3.5 w-3.5')}<span>Ditambahkan</span>`;
+    window.setTimeout(() => {
+      if (!btn.isConnected) return;
+      btn.innerHTML = original;
+      btn.disabled = false;
+      delete btn.dataset.added;
+    }, 1200);
+  }
+
+  // Tambah satu barang dari kartu katalog ke keranjang.
+  function handleTambahKeranjang(btn) {
+    const id = btn.getAttribute('data-id');
+    const inv = currentItems.find((it) => String(it.idInventaris) === String(id));
+    if (!inv) return;
+    if (isBarangOkiSendiri(ctx.user, inv)) return;
+    addToKeranjang({
+      idInventaris: inv.idInventaris,
+      jumlah: 1,
+      namaBarang: inv.namaBarang,
+      oki: inv.namaOrganisasi,
+    });
+    flashAddedKeranjang(btn);
+  }
+
   // Delegasi Event Klik di root
   function handleClick(e) {
+    // 0. Tambah ke keranjang (kartu berupa <a>, cegah navigasi ke detail)
+    const tambahBtn = e.target.closest('[data-action="tambah-keranjang"]');
+    if (tambahBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      handleTambahKeranjang(tambahBtn);
+      return;
+    }
+
     // 1. Toggle Filter Kategori
     const toggleKatBtn = e.target.closest('[data-action="toggle-filter-kategori"]');
     if (toggleKatBtn) {

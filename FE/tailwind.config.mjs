@@ -91,6 +91,10 @@ export default {
           DEFAULT: 'var(--day-partial)',
           foreground: 'var(--day-partial-foreground)',
         },
+        'day-overdue': {
+          DEFAULT: 'var(--day-overdue)',
+          foreground: 'var(--day-overdue-foreground)',
+        },
         chart: {
           1: 'var(--chart-1)',
           2: 'var(--chart-2)',

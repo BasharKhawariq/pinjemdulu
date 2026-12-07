@@ -14,6 +14,8 @@ import {
   getMockPeminjamanAktifById,
   resetMockInventarisAndBookings,
   getMockToday,
+  _snapshotBookings,
+  _restoreBookings,
 } from '../data/inventaris.js';
 import { mockUsers } from '../data/users.js';
 import { STATUS_PEMINJAMAN, ROLES } from '../lib/constants.js';
@@ -560,6 +562,111 @@ export async function createPeminjaman({
   }
 
   return peminjamanBaru;
+}
+
+
+/**
+ * Ajukan beberapa peminjaman sekaligus (keranjang) dalam satu permintaan.
+ * Backend menjalankannya dalam satu transaksi: bila satu barang ditolak,
+ * seluruh pengajuan dibatalkan (rollback).
+ *
+ * @param {{ startDate: string, endDate: string, keperluan: string,
+ *           items: Array<{ idInventaris: any, jumlahPinjam: number }> }} payload
+ */
+export async function createPeminjamanBatch({ startDate, endDate, keperluan, items } = {}) {
+  const list = Array.isArray(items) ? items : [];
+
+  if (!isMockEnabled()) {
+    const payload = {
+      tglMulai: startDate,
+      tglSelesai: endDate,
+      keperluan: (keperluan || '').trim(),
+      items: list.map((it) => ({
+        idInventaris: Number(it.idInventaris),
+        jumlahPinjam: Number(it.jumlahPinjam),
+      })),
+    };
+    const res = await apiFetch('/api/peminjaman/batch', {
+      method: 'POST',
+      body: payload,
+    });
+    const created = Array.isArray(res?.created) ? res.created : [];
+    return {
+      ...res,
+      idPeminjaman: created.map((c) => c.idPeminjaman),
+      created,
+      startDate,
+      endDate,
+      keperluan: payload.keperluan,
+      status: STATUS_PEMINJAMAN.DIAJUKAN,
+    };
+  }
+
+  // Gabungkan item duplikat (jumlah diakumulasi) sebelum diproses.
+  const merged = [];
+  const idxMap = new Map();
+  for (const it of list) {
+    const key = String(it.idInventaris);
+    const qty = Number(it.jumlahPinjam) || 0;
+    if (idxMap.has(key)) {
+      merged[idxMap.get(key)].jumlahPinjam += qty;
+    } else {
+      idxMap.set(key, merged.length);
+      merged.push({ idInventaris: it.idInventaris, jumlahPinjam: qty });
+    }
+  }
+
+  // Snapshot state mock agar bisa dikembalikan bila satu item gagal.
+  const peminjamanSnap = mockPeminjaman.map((x) => x);
+  const bookingSnap = _snapshotBookings();
+
+  const created = [];
+  let currentId = null;
+  try {
+    for (const it of merged) {
+      currentId = it.idInventaris;
+      const row = await createPeminjaman({
+        idInventaris: it.idInventaris,
+        startDate,
+        endDate,
+        jumlahPinjam: it.jumlahPinjam,
+        keperluan,
+      });
+      created.push({ idInventaris: it.idInventaris, idPeminjaman: row.idPeminjaman });
+    }
+  } catch (e) {
+    // Rollback mock: kembalikan daftar peminjaman & booking.
+    mockPeminjaman.length = 0;
+    for (const x of peminjamanSnap) mockPeminjaman.push(x);
+    _restoreBookings(bookingSnap);
+    try {
+      store.save(PEMINJAMAN_STORE_KEY, mockPeminjaman);
+      store.save('data:inventaris', mockInventaris);
+    } catch (saveErr) {
+      if (!store.isQuotaExceededError(saveErr)) throw saveErr;
+    }
+
+    const status = e.status || 422;
+    const err = new Error('Salah satu pengajuan ditolak');
+    err.status = status;
+    err.statusCode = status;
+    err.code = 'BATCH_GAGAL';
+    err.errors = { items: [{ idInventaris: currentId, alasan: e.message }] };
+    err.response = {
+      status,
+      data: { message: e.message, code: 'BATCH_GAGAL', errors: err.errors },
+    };
+    throw err;
+  }
+
+  return {
+    idPeminjaman: created.map((c) => c.idPeminjaman),
+    created,
+    startDate,
+    endDate,
+    keperluan: (keperluan || '').trim(),
+    status: STATUS_PEMINJAMAN.DIAJUKAN,
+  };
 }
 
 

@@ -585,3 +585,20 @@ nav[aria-label="Pilihan Kelola"] > a {
   background-color: var(--info);
   background-color: color-mix(in srgb, var(--primary) 13%, transparent);
 }
+
+/* Latar kuning kalender jadwal dibuat transparan tanpa memudarkan teks tanggal. */
+.bg-day-buffer-soft {
+  background-color: color-mix(in srgb, var(--day-buffer) 70%, transparent);
+}
+
+/* Hari "terlambat dikembalikan" (setelah endDate sampai hari ini): pola garis
+   diagonal di atas warna merah muda agar jelas berbeda dari hari "dipinjam" biasa. */
+.sc-day-overdue {
+  background-image: repeating-linear-gradient(
+    45deg,
+    var(--day-overdue-stripe) 0,
+    var(--day-overdue-stripe) 2px,
+    transparent 2px,
+    transparent 6px
+  );
+}

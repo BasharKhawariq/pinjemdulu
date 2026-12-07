@@ -61,11 +61,18 @@ test('sortKategori: urutan default alfabetis A-Z dan kriteria total barang', () 
   assert.equal(sortedTotalDesc[3].totalBarang, 5);
 });
 
-test('hitungPenggunaan: menghitung jumlah barang yang menggunakan kategori tertentu', () => {
+test('hitungPenggunaan: menghitung jumlah barang aktif dan mengabaikan barang soft-delete', () => {
   assert.equal(hitungPenggunaan('kat-1', MOCK_INVENTARIS), 2);
   assert.equal(hitungPenggunaan('kat-2', MOCK_INVENTARIS), 1);
   assert.equal(hitungPenggunaan('kat-3', MOCK_INVENTARIS), 1);
   assert.equal(hitungPenggunaan('kat-4', MOCK_INVENTARIS), 0);
+  assert.equal(
+    hitungPenggunaan('kat-4', [
+      ...MOCK_INVENTARIS,
+      { idInventaris: 'inv-del', idKategori: 'kat-4', namaBarang: 'Ban Dalam', deletedAt: '2026-12-01T00:00:00Z' },
+    ]),
+    0
+  );
   assert.equal(hitungPenggunaan('kat-none', MOCK_INVENTARIS), 0);
   assert.equal(hitungPenggunaan(null, MOCK_INVENTARIS), 0);
 });

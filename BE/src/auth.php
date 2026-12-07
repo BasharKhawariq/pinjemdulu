@@ -3,7 +3,8 @@ declare(strict_types=1);
 
 /* ------------------------------------------------------------------ */
 /* Token HS256 buatan sendiri (tanpa composer)                         */
-/* Payload hanya: sub (NIM), iat, exp. Role/OKI dibaca ulang dari DB.  */
+/* Payload: sub (NIM), org (id_organisasi aktif), iat, exp.           */
+/* Role/OKI/keanggotaan selalu divalidasi ulang dari DB.              */
 /* ------------------------------------------------------------------ */
 function b64u_enc(string $s): string
 {
@@ -21,10 +22,13 @@ function b64u_dec(string $s): string
     return $d === false ? '' : $d;
 }
 
-function now_epoch(): int
+function now_epoch(bool $fresh = false): int
 {
     static $n = null;
-    return $n ??= (int) db_val('SELECT floor(extract(epoch FROM now()))::bigint');
+    if ($fresh || $n === null) {
+        $n = (int) db_val('SELECT floor(extract(epoch FROM now()))::bigint');
+    }
+    return $n;
 }
 
 function token_sign(string $data): string
@@ -33,20 +37,25 @@ function token_sign(string $data): string
 }
 
 /** @return array{token:string, expiresAt:string} */
-function token_make(string $nim): array
+function token_make(string $nim, int $idOrganisasi): array
 {
     $ttl = max(1, (int) env('TOKEN_TTL_HOURS', '8')) * 3600;
-    // Waktu diambil dari database agar sejalan dengan pengguna.updated_at (hindari selisih jam server).
-    $now = now_epoch();
+    // Ambil waktu segar dari database agar iat tidak kalah dari updated_at saat pergantian detik di tengah request.
+    $now = now_epoch(true);
     $head = b64u_enc(json_encode(['alg' => 'HS256', 'typ' => 'JWT']));
-    $pay = b64u_enc(json_encode(['sub' => $nim, 'iat' => $now, 'exp' => $now + $ttl]));
+    $pay = b64u_enc(json_encode([
+        'sub' => $nim,
+        'org' => $idOrganisasi,
+        'iat' => $now,
+        'exp' => $now + $ttl,
+    ]));
     return [
         'token' => "$head.$pay." . token_sign("$head.$pay"),
         'expiresAt' => date('c', $now + $ttl),
     ];
 }
 
-/** Verifikasi tanda tangan & kedaluwarsa. Algoritma dipatok HS256 (header token diabaikan). */
+/** Verifikasi tanda tangan, klaim org wajib, & kedaluwarsa. Algoritma dipatok HS256. */
 function token_parse(string $token): ?array
 {
     $parts = explode('.', $token);
@@ -58,7 +67,13 @@ function token_parse(string $token): ?array
         return null;
     }
     $pay = json_decode(b64u_dec($p), true);
-    if (!is_array($pay) || !isset($pay['sub'], $pay['iat'], $pay['exp']) || !is_string($pay['sub'])) {
+    if (
+        !is_array($pay) ||
+        !isset($pay['sub'], $pay['org'], $pay['iat'], $pay['exp']) ||
+        !is_string($pay['sub']) ||
+        !is_int($pay['org']) ||
+        $pay['org'] < 1
+    ) {
         return null;
     }
     if ((int) $pay['exp'] < now_epoch()) {
@@ -70,18 +85,56 @@ function token_parse(string $token): ?array
 /* ------------------------------------------------------------------ */
 /* Pengguna saat ini                                                   */
 /* ------------------------------------------------------------------ */
-function load_user(string $nim): ?array
+function load_organisasi_list(string $nim): array
 {
-    $u = db_one(
-        'SELECT u.nim, u.nama_pengguna, u.no_whatsapp, u.role, u.status_akun, u.id_organisasi,
-                o.nama_organisasi, o.singkatan, o.logo_path,
-                floor(extract(epoch FROM u.updated_at))::bigint AS diubah_epoch
-         FROM pengguna u JOIN organisasi o ON o.id_organisasi = u.id_organisasi
-         WHERE u.nim = :nim',
+    $rows = db_all(
+        "SELECT ao.id_organisasi, o.nama_organisasi, o.singkatan, o.logo_path, ao.role
+         FROM anggota_organisasi ao
+         JOIN organisasi o ON o.id_organisasi = ao.id_organisasi
+         WHERE ao.nim = :nim AND ao.status_aktif
+         ORDER BY (ao.role = 'Penanggung Jawab') DESC, ao.id_anggota",
         ['nim' => $nim]
     );
+    return array_map(static fn(array $r): array => [
+        'idOrganisasi' => (int) $r['id_organisasi'],
+        'nama' => $r['nama_organisasi'],
+        'singkatan' => $r['singkatan'],
+        'logoUrl' => storage_url($r['logo_path']),
+        'role' => $r['role'],
+        'isPj' => $r['role'] === 'Penanggung Jawab',
+    ], $rows);
+}
+
+function load_user(string $nim, ?int $idOrg = null): ?array
+{
+    $baseSql = "SELECT u.nim, u.nama_pengguna, u.no_whatsapp,
+                       ao.role, ao.status_aktif AS status_akun, ao.id_organisasi,
+                       o.nama_organisasi, o.singkatan, o.logo_path,
+                       GREATEST(
+                         floor(extract(epoch FROM u.updated_at)),
+                         floor(extract(epoch FROM ao.updated_at))
+                       )::bigint AS diubah_epoch
+                FROM anggota_organisasi ao
+                JOIN pengguna u ON u.nim = ao.nim
+                JOIN organisasi o ON o.id_organisasi = ao.id_organisasi";
+    if ($idOrg === null) {
+        $u = db_one(
+            $baseSql . " WHERE ao.nim = :nim AND ao.status_aktif
+                         ORDER BY (ao.role = 'Penanggung Jawab') DESC, ao.id_anggota
+                         LIMIT 1",
+            ['nim' => $nim]
+        );
+    } else {
+        $u = db_one(
+            $baseSql . ' WHERE ao.nim = :nim AND ao.id_organisasi = :org',
+            ['nim' => $nim, 'org' => $idOrg]
+        );
+    }
     if ($u) {
+        $u['id_organisasi'] = (int) $u['id_organisasi'];
+        $u['status_akun'] = (bool) $u['status_akun'];
         $u['is_pj'] = $u['role'] === 'Penanggung Jawab';
+        $u['organisasi_list'] = load_organisasi_list($nim);
     }
     return $u;
 }
@@ -94,12 +147,13 @@ function user_payload(array $u): array
         'noWhatsapp' => $u['no_whatsapp'] ?? '',
         'role' => $u['role'],
         'isPj' => $u['is_pj'],
-        'idOrganisasi' => $u['id_organisasi'],
+        'idOrganisasi' => (int) $u['id_organisasi'],
         'organisasi' => [
             'nama' => $u['nama_organisasi'],
             'singkatan' => $u['singkatan'],
             'logoUrl' => storage_url($u['logo_path']),
         ],
+        'organisasiList' => $u['organisasi_list'] ?? [],
     ];
 }
 
@@ -132,11 +186,11 @@ function me(): ?array
     if ($pay === null) {
         return null;
     }
-    $u = load_user($pay['sub']);
+    $u = load_user($pay['sub'], (int) $pay['org']);
     if ($u === null) {
         return null;
     }
-    // Token yang terbit sebelum data akun berubah (password, role, status) tidak berlaku lagi.
+    // Token yang terbit sebelum data akun atau keanggotaan OKI ini berubah tidak berlaku lagi.
     if ((int) $pay['iat'] < (int) $u['diubah_epoch']) {
         return null;
     }

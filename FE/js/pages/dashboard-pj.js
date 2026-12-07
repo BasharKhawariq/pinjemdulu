@@ -206,10 +206,10 @@ function renderSummaryCards() {
   const available = liveStats?.tersedia ?? liveInventaris.filter((row) => Number(row.sisaHariIni ?? row.totalBarang ?? 0) > 0 && String(row.kondisi || '').toLowerCase() !== 'rusak').length;
   const late = liveStats?.terlambat ?? livePeminjaman.filter((row) => String(row.status || '').toLowerCase() === 'terlambat').length;
   const cards = [
-    { label: 'Pengajuan', value: applications, icon: 'Inbox', iconBoxClass: 'bg-blue-50 text-blue-600' },
-    { label: 'Rusak', value: damaged, icon: 'CircleX', iconBoxClass: 'bg-rose-50 text-rose-600' },
-    { label: 'Tersedia', value: available, icon: 'CircleCheck', iconBoxClass: 'bg-emerald-50 text-emerald-600' },
-    { label: 'Terlambat', value: late, icon: 'AlarmClock', iconBoxClass: 'bg-rose-100 text-rose-600' },
+    { label: 'Pengajuan Peminjaman', value: applications, icon: 'Inbox', iconBoxClass: 'bg-blue-50 text-blue-600' },
+    { label: 'Inventaris Rusak', value: damaged, icon: 'CircleX', iconBoxClass: 'bg-rose-50 text-rose-600' },
+    { label: 'Inventaris Tersedia', value: available, icon: 'CircleCheck', iconBoxClass: 'bg-emerald-50 text-emerald-600' },
+    { label: 'Pengembalian Terlambat', value: late, icon: 'AlarmClock', iconBoxClass: 'bg-rose-100 text-rose-600' },
   ];
   return cards.map((card, index) => `
     <div class="pd-rise-in" style="animation-delay:${Math.min(index, 7) * 50}ms">
@@ -231,13 +231,13 @@ function renderRightBannerCards() {
       <div class="pd-card-hover relative flex min-h-[96px] flex-col items-center justify-between overflow-hidden rounded-2xl bg-primary px-5 py-3 text-white shadow-sm">
         <span class="pointer-events-none absolute -bottom-10 -left-8 h-28 w-28 rounded-full bg-white/10"></span>
         <span class="pointer-events-none absolute -bottom-14 left-4 h-28 w-28 rounded-full bg-white/5"></span>
-        <span class="relative z-10 inline-flex items-center rounded-full bg-white px-3 py-1 text-[10px] font-semibold text-slate-900">Total Unit</span>
+        <span class="relative z-10 inline-flex items-center rounded-full bg-white px-3 py-1 text-[10px] font-semibold text-slate-900">Total Unit Inventaris</span>
         <span class="relative z-10 mt-2 inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-base font-bold text-slate-900">${totalUnits}</span>
       </div>
       <div class="pd-card-hover relative flex min-h-[96px] flex-col items-center justify-between overflow-hidden rounded-2xl bg-brand px-5 py-3 text-white shadow-sm">
         <span class="pointer-events-none absolute -bottom-10 -left-8 h-28 w-28 rounded-full bg-white/15"></span>
         <span class="pointer-events-none absolute -bottom-14 left-4 h-28 w-28 rounded-full bg-white/10"></span>
-        <span class="relative z-10 inline-flex items-center rounded-full bg-white px-3 py-1 text-[10px] font-semibold text-slate-900">Persetujuan PJ</span>
+        <span class="relative z-10 inline-flex items-center rounded-full bg-white px-3 py-1 text-[10px] font-semibold text-slate-900">Persetujuan Pengajuan PJ</span>
         <span class="relative z-10 mt-2 inline-flex h-9 w-9 items-center justify-center rounded-full bg-white text-base font-bold text-slate-900">${approvals}</span>
       </div>
     </div>`;
@@ -749,7 +749,7 @@ function renderDashboardContent(ctx = {}) {
 
   return `
     <section class="pd-page-in min-h-[calc(100dvh-112px)] rounded-none bg-background -m-4 p-4 sm:-m-7 sm:p-7">
-      <div class="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_240px] xl:grid-cols-[1fr_256px]">
+      <div class="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_220px]">
         <div class="flex flex-col justify-between">
           <div>
             <h1 class="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">

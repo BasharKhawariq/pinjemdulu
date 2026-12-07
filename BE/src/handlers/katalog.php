@@ -74,8 +74,7 @@ function h_katalog_detail(array $p): void
                   ELSE p.status::text
                 END AS status
          FROM peminjaman p
-         JOIN pengguna u ON u.nim = p.nim
-         JOIN organisasi uo ON uo.id_organisasi = u.id_organisasi
+         JOIN organisasi uo ON uo.id_organisasi = p.id_organisasi_peminjam
          WHERE p.id_inventaris = :id
            AND p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian')
            AND (p.tgl_selesai >= fn_hari_ini() OR p.status IN ('Dipinjam', 'Pengembalian'))
@@ -161,14 +160,104 @@ function h_ajukan_peminjaman(array $p): void
     // Seluruh aturan (H+2, kuota per hari, kondisi, OKI sendiri) dijalankan trigger database.
     $idBaru = (int) db_val(
         'SELECT sp_ajukan_peminjaman(CAST(:nim AS varchar), CAST(:inv AS integer), CAST(:jml AS integer),
-                                     CAST(:m AS date), CAST(:s AS date), CAST(:kep AS varchar))',
-        ['nim' => $u['nim'], 'inv' => $id, 'jml' => $jml, 'm' => $mulai, 's' => $selesai, 'kep' => $kep]
+                                     CAST(:m AS date), CAST(:s AS date), CAST(:kep AS varchar), CAST(:org AS integer))',
+        [
+            'nim' => $u['nim'],
+            'inv' => $id,
+            'jml' => $jml,
+            'm' => $mulai,
+            's' => $selesai,
+            'kep' => $kep,
+            'org' => (int) $u['id_organisasi'],
+        ]
     );
     json_out(['message' => 'Pengajuan peminjaman berhasil dikirim', 'idPeminjaman' => $idBaru], 201);
 }
 
+/**
+ * POST /api/peminjaman/batch
+ * { tglMulai, tglSelesai, keperluan, items: [{ idInventaris, jumlahPinjam }] }
+ * Menjalankan sp_ajukan_peminjaman untuk tiap barang dalam SATU transaksi.
+ * Bila satu barang ditolak, seluruh pengajuan dibatalkan (rollback).
+ */
+function h_ajukan_peminjaman_batch(array $p): void
+{
+    $u = me();
+    $err = [];
+    $mulai = f_date('tglMulai', $err, true, 'Tanggal mulai');
+    $selesai = f_date('tglSelesai', $err, true, 'Tanggal selesai');
+    $kep = f_str('keperluan', $err, true, 255, 'Keperluan');
+
+    $raw = body()['items'] ?? null;
+    if (!is_array($raw) || $raw === []) {
+        $err['items'] = 'Daftar barang wajib diisi';
+    }
+
+    // Gabungkan item duplikat (jumlah diakumulasi) dengan menjaga urutan kemunculan.
+    $items = [];
+    if (is_array($raw)) {
+        foreach ($raw as $it) {
+            $invId = is_array($it) ? filter_var($it['idInventaris'] ?? null, FILTER_VALIDATE_INT) : false;
+            $jml = is_array($it) ? filter_var($it['jumlahPinjam'] ?? null, FILTER_VALIDATE_INT) : false;
+            if ($invId === false || $invId < 1 || $invId > 2147483647) {
+                $err['items'] = 'Barang pada daftar tidak valid';
+                break;
+            }
+            if ($jml === false || $jml < 1 || $jml > 999) {
+                $err['items'] = 'Jumlah unit tiap barang harus 1 sampai 999';
+                break;
+            }
+            $items[$invId] = ($items[$invId] ?? 0) + $jml;
+        }
+    }
+    validasi_selesai($err);
+
+    $created = [];
+    $gagalId = null;
+    try {
+        db_tx(function () use ($u, $items, $mulai, $selesai, $kep, &$created, &$gagalId): void {
+            foreach ($items as $invId => $jml) {
+                $gagalId = $invId;
+                $created[] = [
+                    'idInventaris' => $invId,
+                    'idPeminjaman' => (int) db_val(
+                        'SELECT sp_ajukan_peminjaman(CAST(:nim AS varchar), CAST(:inv AS integer), CAST(:jml AS integer),
+                                                     CAST(:m AS date), CAST(:s AS date), CAST(:kep AS varchar), CAST(:org AS integer))',
+                        [
+                            'nim' => $u['nim'],
+                            'inv' => $invId,
+                            'jml' => $jml,
+                            'm' => $mulai,
+                            's' => $selesai,
+                            'kep' => $kep,
+                            'org' => (int) $u['id_organisasi'],
+                        ]
+                    ),
+                ];
+            }
+        });
+    } catch (PDOException $e) {
+        // Aturan bisnis (RAISE EXCEPTION, SQLSTATE P0001) → tandai barang penghalang.
+        if (pg_state($e) === 'P0001') {
+            fail(422, 'BATCH_GAGAL', 'Salah satu pengajuan ditolak', [
+                'items' => [['idInventaris' => $gagalId, 'alasan' => pg_message($e)]],
+            ]);
+        }
+        throw $e;
+    }
+
+    json_out([
+        'message' => 'Pengajuan peminjaman berhasil dikirim',
+        'created' => $created,
+    ], 201);
+}
+
 function h_dashboard(array $p): void
 {
-    $r = db_one('SELECT * FROM v_dashboard_peminjam WHERE nim = :nim', ['nim' => me()['nim']]);
+    $u = me();
+    $r = db_one(
+        'SELECT * FROM v_dashboard_peminjam WHERE nim = :nim AND id_organisasi = :org',
+        ['nim' => $u['nim'], 'org' => (int) $u['id_organisasi']]
+    );
     json_out(camelize($r ?? []));
 }

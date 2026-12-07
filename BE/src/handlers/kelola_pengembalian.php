@@ -26,7 +26,7 @@ function h_kg_list(array $p): void
     }
     filter_cari($w, ['nama_barang', 'nama_peminjam', 'nim_peminjam', 'oki_peminjam']);
     filter_rentang($w, 'tgl_mulai', 'tgl_selesai');
-    list_out(paginate(KOLOM_KEMBALI, 'v_pengembalian_detail', $w, 'COALESCE(tanggal_diajukan, tgl_selesai) DESC, id_peminjaman DESC'));
+    list_out(paginate(KOLOM_KEMBALI . ', no_whatsapp', 'v_pengembalian_detail', $w, 'COALESCE(tanggal_diajukan, tgl_selesai) DESC, id_peminjaman DESC'));
 }
 
 function h_kg_detail(array $p): void

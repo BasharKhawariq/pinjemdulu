@@ -191,3 +191,25 @@ test('updateInventaris: menolak jumlah kurang dari booking aktif dengan 409', as
     );
   }
 });
+
+test('createInventaris: tolak nama barang duplikat di OKI yang sama (409 INVENTARIS_SUDAH_ADA)', async () => {
+  _setMockCurrentUserOverride({
+    nim: '12345',
+    nama: 'PJ HMTI',
+    role: 'admin',
+    idOrganisasi: 'oki-2',
+    organisasi: { idOrganisasi: 'oki-2', namaOrganisasi: 'HMTI' },
+  });
+
+  // inv-3 milik oki-2 bernama 'Kabel HDMI 2 Meter'
+  await assert.rejects(
+    () =>
+      createInventaris({
+        namaBarang: '  kabel   hdmi   2 meter ',
+        totalBarang: 1,
+        idKategori: 'kat-1',
+        kondisi: 'rusak',
+      }),
+    (err) => err.status === 409 && err.code === 'INVENTARIS_SUDAH_ADA'
+  );
+});

@@ -11,7 +11,7 @@ import {
   KONDISI_BARANG,
   normalizeStatusPeminjaman,
 } from './constants.js';
-import { getOverdueLockedQuota, isBookingOverdue } from './date-rules.js';
+import { getEarliestStartDate, getOverdueLockedQuota, isBookingOverdue, isStartDateDisabled } from './date-rules.js';
 import { normalizeKondisi } from './kondisi.js';
 import { formatTanggal, formatTanggalPendek } from './format.js';
 
@@ -70,8 +70,8 @@ export function filterAndSortJadwal(rawJadwal = [], today = '') {
       id: j.id || j.idPeminjaman || '',
       startDate: j.startDate,
       endDate: j.endDate,
-      bufferStartDate: j.bufferStartDate || j.startDate,
-      bufferEndDate: j.bufferEndDate || j.endDate,
+      bufferStartDate: j.bufferStartDate || null,
+      bufferEndDate: j.bufferEndDate || null,
       jumlahPinjam: Number(j.jumlahPinjam) || 1,
       status: effectiveStatus,
       keperluan: j.keperluan || 'Kegiatan',
@@ -152,6 +152,50 @@ export function getAjukanButtonStatus(inv, user = null, jadwal = null, today = '
   };
 }
 
+const HORIZON_HARI = 120;
+
+function tambahHariIso(iso, n) {
+  const [y, m, d] = String(iso).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return dt.toISOString().slice(0, 10);
+}
+
+/**
+ * Unit yang masih bisa diajukan, dan tanggal mulai paling awal (H+2 atau
+ * hari berikutnya yang kuotanya muat). Null bila dalam horizon tidak ada.
+ *
+ * @returns {{ jumlah: number, tanggal: string|null }}
+ */
+export function getKetersediaanBerikutnya(jadwal, total, today) {
+  const jumlahTotal = Number(total) || 0;
+  if (!today || jumlahTotal <= 0) return { jumlah: 0, tanggal: null };
+
+  const awal = getEarliestStartDate(today);
+  let tanggal = awal;
+  for (let i = 0; i <= HORIZON_HARI; i += 1) {
+    const opsi = { totalBarang: jumlahTotal, today };
+    if (isStartDateDisabled(tanggal, jadwal, { ...opsi, jumlah: 1 })) {
+      tanggal = tambahHariIso(tanggal, 1);
+      continue;
+    }
+    let lo = 1;
+    let hi = jumlahTotal;
+    let terbaik = 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (!isStartDateDisabled(tanggal, jadwal, { ...opsi, jumlah: mid })) {
+        terbaik = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return { jumlah: terbaik, tanggal };
+  }
+  return { jumlah: 0, tanggal: null };
+}
+
 /**
  * Membangun view model lengkap siap tampil untuk halaman detail inventaris.
  *
@@ -168,9 +212,8 @@ export function getDetailViewModel(inventaris, jadwal = [], user = null, today =
   const isRusak = kondisi === KONDISI_BARANG.RUSAK;
   const total = Number(inventaris.totalBarang) || 0;
   const jadwalList = filterAndSortJadwal(jadwal, today);
-  const overdueUnits = today ? getOverdueLockedQuota(jadwalList, today) : 0;
-  const rawSisa = isRusak ? 0 : Number(inventaris.sisaHariIni ?? total);
-  const sisa = overdueUnits > 0 ? Math.min(rawSisa, Math.max(0, total - overdueUnits)) : rawSisa;
+  const berikutnya = isRusak ? { jumlah: 0, tanggal: null } : getKetersediaanBerikutnya(jadwalList, total, today);
+  const sisa = isRusak ? 0 : today ? berikutnya.jumlah : Number(inventaris.sisaHariIni ?? total);
   const tersedia = !isRusak && sisa > 0;
 
   const ajukanStatus = getAjukanButtonStatus(inventaris, user, jadwalList, today);
@@ -183,6 +226,8 @@ export function getDetailViewModel(inventaris, jadwal = [], user = null, today =
     lokasi: inventaris.lokasi || 'Gedung Kemahasiswaan',
     totalBarang: total,
     sisaHariIni: sisa,
+    sisaBerikutnya: sisa,
+    tanggalPalingCepat: berikutnya.tanggal,
     kondisi,
     labelKondisi: LABEL_KONDISI[kondisi] || kondisi,
     isRusak,

@@ -178,24 +178,39 @@ export class RangeCalendar {
     };
 
     const { year, month } = this.state.bulanTampil;
-    const model = buildMonthModel({
-      year,
-      month,
-      today,
-      start: this.state.mulai,
-      end: this.state.selesai,
-      jumlahPinjam: this.state.jumlah,
-      totalBarang: effectiveCtx.totalBarang,
-      bookings: effectiveCtx.bookings,
-    });
+    // Opsi `buildModel` memungkinkan pemanggil menyuntikkan model gabungan
+    // (mis. irisan ketersediaan keranjang) tanpa mengubah perilaku form satu barang.
+    const model =
+      typeof this.options.buildModel === 'function'
+        ? this.options.buildModel({
+            year,
+            month,
+            today,
+            start: this.state.mulai,
+            end: this.state.selesai,
+            jumlah: this.state.jumlah,
+            ctx: effectiveCtx,
+          })
+        : buildMonthModel({
+            year,
+            month,
+            today,
+            start: this.state.mulai,
+            end: this.state.selesai,
+            jumlahPinjam: this.state.jumlah,
+            totalBarang: effectiveCtx.totalBarang,
+            bookings: effectiveCtx.bookings,
+          });
 
     const earliest = getEarliestStartDate(today);
     const maxEnd = this.state.mulai
-      ? getMaxEndDate(this.state.mulai, effectiveCtx.bookings, {
-          totalBarang: effectiveCtx.totalBarang,
-          jumlah: this.state.jumlah,
-          today,
-        })
+      ? typeof effectiveCtx.getMaxEndDate === 'function'
+        ? effectiveCtx.getMaxEndDate(this.state.mulai)
+        : getMaxEndDate(this.state.mulai, effectiveCtx.bookings, {
+            totalBarang: effectiveCtx.totalBarang,
+            jumlah: this.state.jumlah,
+            today,
+          })
       : null;
 
     const statusAria = getCalendarStatusText({
@@ -207,33 +222,27 @@ export class RangeCalendar {
 
     let statusContentHtml = html`${statusAria}`;
     if (this.state.mulai && this.state.selesai) {
-      const startDateObj = isoToDate(this.state.mulai);
-      const prepDate = startDateObj
-        ? new Date(startDateObj.getFullYear(), startDateObj.getMonth(), startDateObj.getDate() - 1)
+      const startDate = isoToDate(this.state.mulai);
+      const prepDate = startDate
+        ? new Date(startDate.getFullYear(), startDate.getMonth(), startDate.getDate() - 1)
         : null;
-      const prepDateStr = prepDate ? formatTanggal(dateToISO(prepDate)) : '-';
-      const rentangText = `Pinjam ${formatTanggal(this.state.mulai)} - ${formatTanggal(this.state.selesai)}.`;
-      const prepText = `Barang disiapkan ${prepDateStr}.`;
+      const prepDateText = prepDate ? formatTanggal(dateToISO(prepDate)) : '-';
       statusContentHtml = html`
-        <span class="block text-zinc-700">${rentangText}</span>
-        <span class="mt-0.5 block text-zinc-500">${prepText}</span>
+        <span class="block text-zinc-700">
+          Pinjam ${formatTanggal(this.state.mulai)} - ${formatTanggal(this.state.selesai)}.
+        </span>
+        <span class="mt-0.5 block text-zinc-500">Barang disiapkan ${prepDateText}.</span>
       `;
     }
 
-    const adaPilihan = Boolean(this.state.mulai || this.state.selesai);
     const selesaiTerpilih = Boolean(this.state.mulai && this.state.selesai);
 
     content.innerHTML = html`
       <!-- Header -->
       <div class="flex items-center justify-between border-b border-zinc-100 p-4">
-        <div>
-          <h2 id="calendar-title" class="text-sm font-semibold text-zinc-900">
-            ${model.label}
-          </h2>
-          <p class="text-xs text-zinc-500">
-            Pilih rentang tanggal (minimal H+2)
-          </p>
-        </div>
+        <h2 id="calendar-title" class="text-sm font-semibold text-zinc-900">
+          ${model.label}
+        </h2>
         <div class="flex items-center gap-1">
           <button
             type="button"
@@ -250,14 +259,6 @@ export class RangeCalendar {
             aria-label="Bulan berikutnya"
           >
             ${renderIcon('ChevronRight', 'h-4 w-4')}
-          </button>
-          <button
-            type="button"
-            data-action="tutup"
-            class="${iconButtonClass()}"
-            aria-label="Tutup"
-          >
-            ${renderIcon('X', 'h-4 w-4')}
           </button>
         </div>
       </div>
@@ -283,107 +284,63 @@ export class RangeCalendar {
         </div>
       </div>
 
-      <!-- Status Info / Aria Live -->
-      <div class="bg-zinc-50/50 px-4 py-3 text-left border-t border-zinc-100">
+      <div class="border-t border-zinc-100 bg-zinc-50/50 px-4 py-3 text-left">
         <p class="text-[11px] font-medium leading-relaxed text-zinc-600" aria-live="polite">
           ${statusContentHtml}
         </p>
       </div>
 
-      <!-- Legenda Kalender -->
-      <div class="border-t border-zinc-100 bg-zinc-50/25 px-4 py-2.5 text-[10px] text-zinc-600" aria-label="Legenda kalender">
-        <div class="grid grid-cols-2 gap-x-2 gap-y-1">
-          <div class="flex items-center gap-1.5">
-            <span class="h-2.5 w-2.5 rounded-full border border-zinc-300 bg-white inline-block" aria-hidden="true"></span>
-            <span>Bisa dipilih</span>
-          </div>
-          <div class="flex items-center gap-1.5">
-            <span class="h-2.5 w-2.5 rounded-full bg-day-booked inline-block" aria-hidden="true"></span>
-            <span>Dipinjam</span>
-          </div>
-          <div class="flex items-center gap-1.5">
-            <span class="h-2.5 w-2.5 rounded-full bg-day-buffer inline-block" aria-hidden="true"></span>
-            <span>Persiapan / Pengecekan</span>
-          </div>
-          <div class="flex items-center gap-1.5">
-            <span class="relative flex h-2.5 w-2.5 items-center justify-center rounded-full bg-zinc-100 border border-zinc-300 inline-block" aria-hidden="true">
-              <span class="h-1 w-1 rounded-full bg-day-partial"></span>
-            </span>
-            <span>Sebagian terpakai</span>
-          </div>
-          <div class="flex items-center gap-1.5 col-span-2">
-            <span class="h-2.5 w-2.5 rounded-full bg-day-blocked inline-block" aria-hidden="true"></span>
-            <span>Terkunci / Tidak tersedia</span>
-          </div>
-        </div>
-      </div>
-
       <!-- Footer -->
-      <div class="flex items-center justify-between border-t border-zinc-100 p-4">
-        <div>
-          <button
-            type="button"
-            data-action="reset-pilihan"
-            ${!adaPilihan ? raw('disabled') : ''}
-            class="inline-flex h-9 items-center justify-center whitespace-nowrap rounded-lg px-3 text-xs font-medium text-zinc-600 transition-all duration-150 hover:bg-zinc-100 hover:text-zinc-900 active:scale-[0.98] active:bg-zinc-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-40"
-          >
-            Reset
-          </button>
-        </div>
-        <div class="flex items-center gap-2">
-          <button
-            type="button"
-            data-action="tutup"
-            class="${buttonClass({ variant: 'outline', size: 'sm' })} button-hover-soft-red"
-          >
-            Batal
-          </button>
-          <button
-            type="button"
-            data-action="terapkan"
-            ${!selesaiTerpilih ? raw('disabled') : ''}
-            class="${buttonClass({ variant: 'default', size: 'sm' })} button-hover-soft-primary px-5 bg-primary text-primary-foreground disabled:opacity-40"
-          >
-            Terapkan
-          </button>
-        </div>
+      <div class="flex items-center justify-end gap-2 border-t border-zinc-100 p-4">
+        <button
+          type="button"
+          data-action="tutup"
+          class="${buttonClass({ variant: 'outline', size: 'sm' })} button-hover-soft-red"
+        >
+          Batal
+        </button>
+        <button
+          type="button"
+          data-action="terapkan"
+          ${!selesaiTerpilih ? raw('disabled') : ''}
+          class="${buttonClass({ variant: 'default', size: 'lg' })} button-hover-soft-primary disabled:opacity-40"
+        >
+          Terapkan
+        </button>
       </div>
     `.toString();
   }
 
   renderDay(day, fokusTanggal, today) {
     if (!day.inMonth) {
-      return html`<div class="aspect-square w-full"></div>`;
+      return html`
+        <div class="flex aspect-square w-full items-center justify-center text-xs text-zinc-400" aria-hidden="true">
+          ${day.day}
+        </div>
+      `;
     }
 
     const isFokus = day.iso === fokusTanggal;
     const isToday = day.iso === today;
+    const disabledReason = day.iso < today
+      ? 'tidak bisa melakukan peminjaman kurang dari hari ini'
+      : day.reason || 'Tanggal tidak tersedia';
 
     // Logika warna & pola berdasarkan status & seleksi
     let bgClass = 'hover:bg-zinc-100 text-zinc-700';
 
     if (day.disabled) {
-      if (day.status === 'booked') {
-        bgClass = 'bg-day-booked/60 text-day-booked-foreground cursor-not-allowed opacity-60';
-      } else if (day.status === 'buffer_prep' || day.status === 'buffer_check') {
-        bgClass = 'bg-day-buffer/60 text-day-buffer-foreground cursor-not-allowed opacity-60';
-      } else {
-        bgClass = 'bg-day-blocked text-day-blocked-foreground cursor-not-allowed opacity-40';
-      }
+      bgClass = 'text-zinc-400 cursor-not-allowed';
     } else if (day.isStart || day.isEnd) {
-      bgClass = 'bg-primary text-primary-foreground font-bold rounded-full z-10';
+      bgClass = 'bg-zinc-400 text-white font-semibold rounded-full z-10';
     } else if (day.inRange) {
-      bgClass = 'text-primary font-semibold z-10';
-    } else if (day.status === 'buffer_prep' || day.status === 'buffer_check') {
-      bgClass = 'bg-day-buffer/40 text-day-buffer-foreground hover:bg-day-buffer/60';
-    } else if (day.status === 'partial') {
-      bgClass = 'bg-zinc-100 text-zinc-700 hover:bg-zinc-200';
+      bgClass = 'text-zinc-500 font-medium z-10';
     }
 
     // Bangun aria-label lengkap: tanggal + keadaan + alasan bila terkunci
     let labelKeadaan = day.sisa != null ? `Bisa dipilih (sisa ${day.sisa})` : 'Bisa dipilih';
     if (day.disabled) {
-      labelKeadaan = `Terkunci${day.reason ? ` (${day.reason})` : ''}`;
+      labelKeadaan = `Terkunci (${disabledReason})`;
     } else if (day.isStart) {
       labelKeadaan = 'Mulai dipinjam';
     } else if (day.isEnd) {
@@ -408,10 +365,14 @@ export class RangeCalendar {
     const showEndBand = Boolean(day.inRange && day.isEnd && !day.isStart);
 
     return html`
-      <div class="relative aspect-square w-full" role="gridcell">
-        ${showMidBand ? html`<div aria-hidden="true" class="pd-cal-range-band pointer-events-none absolute inset-0"></div>` : ''}
-        ${showStartBand ? html`<div aria-hidden="true" class="pd-cal-range-band pointer-events-none absolute inset-y-0 left-1/2 right-0"></div>` : ''}
-        ${showEndBand ? html`<div aria-hidden="true" class="pd-cal-range-band pointer-events-none absolute inset-y-0 left-0 right-1/2"></div>` : ''}
+      <div
+        class="relative aspect-square w-full"
+        role="gridcell"
+        ${day.disabled ? raw(`title="${escapeHtml(disabledReason)}"`) : ''}
+      >
+        ${showMidBand ? html`<div aria-hidden="true" class="pointer-events-none absolute inset-y-1/2 right-0 left-0 h-10 -translate-y-1/2 bg-zinc-200"></div>` : ''}
+        ${showStartBand ? html`<div aria-hidden="true" class="pointer-events-none absolute inset-y-1/2 left-1/2 right-0 h-10 -translate-y-1/2 bg-zinc-200"></div>` : ''}
+        ${showEndBand ? html`<div aria-hidden="true" class="pointer-events-none absolute inset-y-1/2 left-0 right-1/2 h-10 -translate-y-1/2 bg-zinc-200"></div>` : ''}
         
         <button
           type="button"
@@ -420,18 +381,14 @@ export class RangeCalendar {
           ${day.disabled ? raw('disabled') : ''}
           tabindex="${isFokus ? '0' : '-1'}"
           aria-label="${ariaLabel}"
-          title="${ariaLabel}"
           class="${cn(
-            'relative flex h-full w-full items-center justify-center rounded-full text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
+            'relative z-10 flex h-full w-full items-center justify-center rounded-full text-[13px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
             bgClass,
             isToday && !day.isStart && !day.isEnd ? 'ring-1 ring-zinc-300 ring-offset-1' : '',
             day.disabled ? '' : 'active:scale-95'
           )}"
         >
           ${day.day}
-          ${day.status === 'partial' && !day.disabled && !day.isStart && !day.isEnd
-            ? html`<span class="absolute bottom-1 h-1 w-1 rounded-full bg-day-partial" aria-hidden="true"></span>`
-            : ''}
         </button>
       </div>
     `;

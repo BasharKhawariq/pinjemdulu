@@ -19,7 +19,12 @@ import {
   hasActiveBookings,
   getMinTotalBarang,
 } from '../lib/inventaris-kelola.js';
-import { validateInventarisInput } from '../lib/inventaris-form-validation.js';
+import {
+  normalizeNamaBarang,
+  validateInventarisInput,
+  filterInventarisMilikOki,
+  mapInventarisValidationError,
+} from '../lib/inventaris-form-validation.js';
 import { isDeskripsiKosong } from '../lib/deskripsi.js';
 import { normalizeKondisi } from '../lib/kondisi.js';
 import { getCurrentUser } from '../state/session.js';
@@ -157,20 +162,17 @@ export async function createInventaris(payload) {
     return await createInventarisBase(getActiveUser(), payload);
   }
 
-  const val = validateInventarisInput(payload);
-  if (!val.isValid) {
-    throwError({
-      status: 422,
-      code: 'VALIDASI_GAGAL',
-      message: 'Validasi form inventaris gagal.',
-      errors: val.errors,
-    });
-  }
-
-  await delay(100);
   const user = getActiveUser();
   const myOki = ambilIdOrganisasiUser(user) || 'oki-2';
   const namaOki = user?.organisasi?.namaOrganisasi || user?.namaOrganisasi || 'HMTI';
+  const sameOkiItems = filterInventarisMilikOki(mockInventaris, myOki, namaOki);
+
+  const val = validateInventarisInput(payload, { daftar: sameOkiItems });
+  if (!val.isValid) {
+    throwError(mapInventarisValidationError(val));
+  }
+
+  await delay(100);
 
   const kat = mockKategori.find((k) => k.idKategori === payload.idKategori);
   const namaKat = kat?.namaKategori || 'Lainnya';
@@ -185,7 +187,7 @@ export async function createInventaris(payload) {
     namaKategori: namaKat,
     idOrganisasi: myOki,
     namaOrganisasi: namaOki,
-    namaBarang: payload.namaBarang.trim(),
+    namaBarang: normalizeNamaBarang(payload.namaBarang),
     lokasi: payload.lokasi || 'Sekretariat',
     totalBarang: total,
     sisaHariIni: total,
@@ -237,18 +239,14 @@ export async function updateInventaris(idInventaris, payload) {
   const today = new Date().toISOString().slice(0, 10);
   const minTotal = getMinTotalBarang(idInventaris, bookingsAktif, today);
 
-  const val = validateInventarisInput(payload, { minTotal });
+  const sameOkiItems = filterInventarisMilikOki(mockInventaris, myOki, inv.namaOrganisasi);
+  const val = validateInventarisInput(payload, {
+    minTotal,
+    daftar: sameOkiItems,
+    idDiabaikan: idInventaris,
+  });
   if (!val.isValid) {
-    const code =
-      val.errors?.totalBarang && Number(payload.totalBarang) < minTotal
-        ? 'JUMLAH_KURANG_DARI_TERPAKAI'
-        : 'VALIDASI_GAGAL';
-    throwError({
-      status: code === 'JUMLAH_KURANG_DARI_TERPAKAI' ? 409 : 422,
-      code,
-      message: val.errors?.totalBarang || 'Validasi form inventaris gagal.',
-      errors: val.errors,
-    });
+    throwError(mapInventarisValidationError(val, { minTotal, jumlahInput: Number(payload.totalBarang) }));
   }
 
   const kat = mockKategori.find((k) => k.idKategori === payload.idKategori);
@@ -257,7 +255,7 @@ export async function updateInventaris(idInventaris, payload) {
   const deskripsi = isDeskripsiKosong(payload.deskripsi) ? '' : payload.deskripsi.trim();
 
   const updates = {
-    namaBarang: payload.namaBarang.trim(),
+    namaBarang: normalizeNamaBarang(payload.namaBarang),
     idKategori: payload.idKategori,
     namaKategori: namaKat,
     totalBarang: total,

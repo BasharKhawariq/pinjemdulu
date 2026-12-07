@@ -22,8 +22,7 @@ import {
 } from '../lib/ajukan-page.js';
 import { INITIAL_AJUKAN_STATE, reduceAjukanAction } from '../lib/ajukan-state.js';
 import { RangeCalendar, renderRangeCalendarTrigger } from '../ui/range-calendar.js';
-import { getEarliestStartDate, getOverdueLockedQuota } from '../lib/date-rules.js';
-import { formatTanggal } from '../lib/format.js';
+import { getOverdueLockedQuota } from '../lib/date-rules.js';
 import { navigate } from '../router.js';
 
 function renderConfirmDialog(formState = INITIAL_AJUKAN_STATE) {
@@ -205,7 +204,6 @@ export function render({
   });
 
   const rentangText = formatRentangTanggal(formState.startDate, formState.endDate);
-  const earliest = getEarliestStartDate(today);
   const errors = formState.errors || {};
 
   // Data identitas peminjam
@@ -340,13 +338,10 @@ export function render({
                 value: rentangText,
                 placeholder: 'Pilih Tanggal',
                 id: 'tanggal-peminjaman-trigger',
-                ariaDescribedBy: cn('teks-bantu-tanggal', errors.tanggal && 'error-tanggal'),
+                ariaDescribedBy: errors.tanggal ? 'error-tanggal' : '',
                 hasError: Boolean(errors.tanggal),
               })}
             </div>
-            <p id="teks-bantu-tanggal" class="mt-1.5 text-xs text-muted-foreground">
-              Paling cepat ${formatTanggal(earliest)}.
-            </p>
             ${errors.tanggal
               ? html`<p id="error-tanggal" class="mt-1 text-xs font-medium text-destructive">${errors.tanggal}</p>`
               : ''}

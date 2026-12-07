@@ -21,7 +21,7 @@ import { renderTableLoadingRow, renderContainerLoading } from '../ui/loading-sta
 const TABS = [
   { key: 'diajukan', label: 'Diajukan', statuses: [STATUS_PEMINJAMAN.DIAJUKAN, 'diajukan'] },
   { key: 'disetujui', label: 'Disetujui', statuses: [STATUS_PEMINJAMAN.DISETUJUI, 'disetujui'] },
-  { key: 'dipinjam', label: 'Dipinjam', statuses: [STATUS_PEMINJAMAN.DIPINJAM, 'dipinjam', 'sedang dipinjam', 'pengembalian', 'menunggu_pengembalian', 'menunggu'] },
+  { key: 'dipinjam', label: 'Dipinjam', statuses: [STATUS_PEMINJAMAN.DIPINJAM, 'dipinjam', 'sedang dipinjam', STATUS_PEMINJAMAN.TERLAMBAT, 'terlambat', 'pengembalian', 'menunggu_pengembalian', 'menunggu'] },
   { key: 'ditolak', label: 'Ditolak', statuses: [STATUS_PEMINJAMAN.DITOLAK, 'ditolak'] },
 ];
 
@@ -59,6 +59,16 @@ function normalizeStatus(status) {
   return String(status || '').trim().toLowerCase().replaceAll('_', ' ');
 }
 
+function isDipinjamAtauTerlambat(status) {
+  const normalized = normalizeStatus(status);
+  return (
+    normalized === normalizeStatus(STATUS_PEMINJAMAN.DIPINJAM) ||
+    normalized === 'dipinjam' ||
+    normalized === normalizeStatus(STATUS_PEMINJAMAN.TERLAMBAT) ||
+    normalized === 'terlambat'
+  );
+}
+
 function getTabForStatus(status) {
   const normalized = normalizeStatus(status);
   return TABS.find((tab) => tab.statuses.some((value) => normalizeStatus(value) === normalized))?.key || 'lainnya';
@@ -73,6 +83,7 @@ function statusLabel(status) {
 }
 
 function badgeClass(status) {
+  if (normalizeStatus(status) === 'terlambat') return 'bg-rose-100 text-rose-800';
   const key = getTabForStatus(status);
   const styles = {
     diajukan: 'bg-blue-100 text-blue-700',
@@ -188,7 +199,7 @@ function renderCard(row, index) {
   const startDate = row.startDate || row.mulai || row.tanggalMulai;
   const endDate = row.endDate || row.selesai || row.tanggalSelesai;
   const qty = row.jumlahPinjam ?? row.jumlahUnit ?? 1;
-  const showPickup = activeTab === 'dipinjam' && (String(row.status).toLowerCase() === 'dipinjam' || row.status === STATUS_PEMINJAMAN.DIPINJAM);
+  const showPickup = activeTab === 'dipinjam' && isDipinjamAtauTerlambat(row.status);
   const delay = Math.min(index, 11) * 40;
   return `
     <article class="pd-rise-in flex flex-col gap-3 rounded-xl border border-zinc-100 bg-white p-4 shadow-sm" style="animation-delay:${delay}ms">
@@ -281,7 +292,7 @@ function renderDetail(row) {
   const name = item.namaBarang || 'Barang inventaris';
   const org = item.namaOrganisasi || row.namaOrganisasi || '—';
   const ditolak = getTabForStatus(row.status) === 'ditolak' || String(row.status).toLowerCase() === 'ditolak';
-  const showPickup = activeTab === 'dipinjam' && (String(row.status).toLowerCase() === 'dipinjam' || row.status === STATUS_PEMINJAMAN.DIPINJAM);
+  const showPickup = activeTab === 'dipinjam' && isDipinjamAtauTerlambat(row.status);
   const dateColumns = [
     { label: 'Tanggal Pengajuan', value: dateOnly(row.tanggalPengajuan || row.createdAt) },
     { label: 'Tanggal Mulai', value: dateOnly(row.startDate || row.mulai || row.tanggalMulai) },

@@ -250,3 +250,60 @@ test('inventaris-crud: deleteInventaris sukses menghapus barang yang tidak ada p
     (err) => err.status === 404
   );
 });
+
+test('inventaris-crud: tolak nama barang duplikat di OKI sama (beda case/spasi/kondisi), tapi izinkan di OKI lain', async () => {
+  const dibuat = await createInventaris(userPjBem, {
+    namaBarang: '  Tripod   Manfrotto  ',
+    totalBarang: 2,
+    idKategori: 'kat-1',
+    kondisi: 'baik',
+  });
+  assert.equal(dibuat.namaBarang, 'Tripod Manfrotto');
+
+  // OKI sama, nama sama beda kapital/spasi & kondisi berbeda -> ditolak 409 INVENTARIS_SUDAH_ADA
+  await assert.rejects(
+    async () => {
+      await createInventaris(userPjBem, {
+        namaBarang: 'tripod manfrotto',
+        totalBarang: 1,
+        idKategori: 'kat-1',
+        kondisi: 'rusak',
+      });
+    },
+    (err) => {
+      assert.equal(err.status, 409);
+      assert.equal(err.code, 'INVENTARIS_SUDAH_ADA');
+      assert.ok(err.errors.namaBarang);
+      return true;
+    }
+  );
+
+  // Update barang lain di OKI sama menjadi nama milik barang lain -> ditolak 409
+  const lain = await createInventaris(userPjBem, {
+    namaBarang: 'Mic Condenser BEM',
+    totalBarang: 1,
+    idKategori: 'kat-2',
+    kondisi: 'baik',
+  });
+  await assert.rejects(
+    async () => {
+      await updateInventaris(userPjBem, lain.idInventaris, {
+        namaBarang: 'TRIPOD   MANFROTTO',
+        totalBarang: 1,
+        idKategori: 'kat-2',
+        kondisi: 'baik',
+      });
+    },
+    (err) => err.status === 409 && err.code === 'INVENTARIS_SUDAH_ADA'
+  );
+
+  // OKI lain (HMTI) boleh menambah barang dengan nama yang sama
+  const milikHmti = await createInventaris(userPjHmti, {
+    namaBarang: 'Tripod Manfrotto',
+    totalBarang: 1,
+    idKategori: 'kat-1',
+    kondisi: 'baik',
+  });
+  assert.equal(milikHmti.namaBarang, 'Tripod Manfrotto');
+  assert.equal(milikHmti.idOrganisasi, 'oki-2');
+});

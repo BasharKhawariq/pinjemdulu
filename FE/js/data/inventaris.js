@@ -520,6 +520,32 @@ export function _rebuildInventarisAndBookings() {
 }
 
 /**
+ * Snapshot seluruh booking aktif (untuk rollback batch mock).
+ * @internal
+ */
+export function _snapshotBookings() {
+  const snap = {};
+  for (const [k, v] of Object.entries(_peminjamanAktifById)) {
+    snap[k] = v.map((b) => ({ ...b }));
+  }
+  return snap;
+}
+
+/**
+ * Pulihkan booking aktif dari snapshot lalu hitung ulang sisa stok.
+ * @internal
+ */
+export function _restoreBookings(snap) {
+  for (const key of Object.keys(_peminjamanAktifById)) {
+    delete _peminjamanAktifById[key];
+  }
+  for (const [k, v] of Object.entries(snap || {})) {
+    _peminjamanAktifById[k] = v.map((b) => ({ ...b }));
+  }
+  recalculateAllSisa();
+}
+
+/**
  * Hapus inventaris dari store mock (jika id ditemukan), bersihkan booking aktif.
  * Dipakai service `deleteInventaris` Kelola Inventaris PJ.
  *

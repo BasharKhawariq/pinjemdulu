@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  normalizeNamaBarang,
   validateNamaBarang,
   validateJumlahUnit,
   validateKategori,
@@ -22,6 +23,17 @@ test('inventaris-form: validateNamaBarang menolak string kosong, spasi saja, dan
   assert.equal(validateNamaBarang(null), 'Nama barang wajib diisi.');
   assert.equal(validateNamaBarang('a'.repeat(101)), 'Nama barang maksimal 100 karakter.');
   assert.equal(validateNamaBarang('Proyektor Epson EB-X500'), null);
+  assert.equal(normalizeNamaBarang('  Proyektor   Epson  '), 'Proyektor Epson');
+});
+
+test('inventaris-form: validateNamaBarang menolak duplikat per OKI (case-insensitive & spasi) kecuali idDiabaikan/terhapus', () => {
+  const daftar = [
+    { idInventaris: 'inv-1', namaBarang: 'Proyektor Epson' },
+    { idInventaris: 'inv-2', namaBarang: 'Barang Lama', deletedAt: '2026-12-01T00:00:00Z' },
+  ];
+  assert.match(validateNamaBarang('  proyektor   epson ', { daftar }) || '', /sudah ada/i);
+  assert.equal(validateNamaBarang('Proyektor Epson', { daftar, idDiabaikan: 'inv-1' }), null);
+  assert.equal(validateNamaBarang('Barang Lama', { daftar }), null);
 });
 
 test('inventaris-form: validateJumlahUnit menolak kosong, desimal, <= 0, > 999, dan < minTotal', () => {

@@ -16,6 +16,7 @@ import {
 import { renderIcon } from '../ui/icons.js';
 import { renderModal } from '../ui/modal.js';
 import {
+  getInventarisKelola,
   getInventarisKelolaDetail,
   createInventaris,
   updateInventaris,
@@ -985,6 +986,8 @@ async function handleDocumentClick(e) {
 
     const validation = validateInventarisInput(currentValues, {
       minTotal: pageState.formData.minTotal || 1,
+      daftar: pageState.existingInventaris,
+      idDiabaikan: pageState.mode === 'edit' ? pageState.formData.idInventaris : null,
     });
 
     if (!validation.isValid) {
@@ -1040,8 +1043,17 @@ async function executeSubmitForm() {
     }
   } catch (err) {
     closeSubmitConfirmDialog();
-    pageState.formErrors = { umum: err.message, ...(err.errors || {}) };
+    const fieldErrors = err.errors && typeof err.errors === 'object' ? err.errors : {};
+    const hasFieldError = Object.keys(fieldErrors).length > 0;
+    pageState.formErrors = {
+      umum: hasFieldError ? '' : err.message,
+      ...fieldErrors,
+    };
     updateUI();
+    const firstField = Object.keys(fieldErrors)[0];
+    if (firstField) {
+      document.querySelector(`[name="${firstField}"]`)?.focus();
+    }
   } finally {
     pageState.isSubmitting = false;
   }
@@ -1134,6 +1146,7 @@ export async function mount(container, ctx = {}) {
     isKategoriDropdownOpen: false,
     isSubmitting: false,
     namaOrganisasi: currentUser?.organisasi?.namaOrganisasi || currentUser?.namaOrganisasi || 'OKI Anda',
+    existingInventaris: [],
     loading: mode === 'edit',
     notFound: false,
     forbidden: false,
@@ -1143,12 +1156,14 @@ export async function mount(container, ctx = {}) {
 
   updateUI();
 
-  // Ambil daftar kategori
-  try {
-    pageState.kategoriList = await getKategori();
-  } catch {
-    pageState.kategoriList = [];
-  }
+  // Ambil daftar kategori & daftar barang aktif OKI (untuk pravalidasi nama unik per OKI)
+  const [katRes, invRes] = await Promise.allSettled([
+    getKategori(),
+    currentUser ? getInventarisKelola(currentUser, { page: 1, perPage: 100 }) : Promise.resolve({ data: [] }),
+  ]);
+  pageState.kategoriList = katRes.status === 'fulfilled' && Array.isArray(katRes.value) ? katRes.value : [];
+  pageState.existingInventaris =
+    invRes.status === 'fulfilled' && Array.isArray(invRes.value?.data) ? invRes.value.data : [];
 
   // Jika mode edit, muat data inventaris
   if (mode === 'edit' && idInventaris) {

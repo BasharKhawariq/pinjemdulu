@@ -210,7 +210,7 @@ test('deleteKategori: menolak kategori yang masih dipakai barang dengan 409', as
   );
 });
 
-test('deleteKategori: sukses menghapus kategori yang tidak terpakai', async () => {
+test('deleteKategori: sukses melakukan soft delete kategori dan mengizinkan nama yang sama dibuat ulang', async () => {
   // Buat kategori baru yang belum dipakai barang
   const baru = await createKategori(MOCK_PJ, 'Kategori Uji Hapus');
   assert.ok(baru.idKategori);
@@ -221,4 +221,10 @@ test('deleteKategori: sukses menghapus kategori yang tidak terpakai', async () =
 
   const list = await getKategori();
   assert.equal(list.some((k) => k.idKategori === baru.idKategori), false);
+
+  // Kategori yang sama bisa dibuat kembali setelah di-soft-delete
+  const dibuatLagi = await createKategori(MOCK_PJ, 'Kategori Uji Hapus');
+  assert.ok(dibuatLagi.idKategori);
+  assert.notEqual(dibuatLagi.idKategori, baru.idKategori);
+  assert.equal(dibuatLagi.namaKategori, 'Kategori Uji Hapus');
 });
