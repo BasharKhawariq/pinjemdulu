@@ -36,6 +36,7 @@ import {
 import { normalizeKondisi } from '../lib/kondisi.js';
 import { KONDISI_BARANG } from '../lib/constants.js';
 import { renderOrganisasiLogo } from '../ui/organisasi-badge.js';
+import { mountFileDropZones, unmountFileDropZones } from '../ui/file-drop.js';
 
 export const HANDLED_FORM_ACTIONS = [
   'back-to-list',
@@ -634,7 +635,7 @@ export function renderFormPageContent(state = {}) {
 
               ${formData.thumbnail ? html`
                 <!-- Preview Foto Terpilih -->
-                <div class="space-y-3 rounded-2xl border border-border p-4 bg-background">
+                <div data-file-drop data-file-drop-input="form-foto-input" class="space-y-3 rounded-2xl border border-border p-4 bg-background">
                   <div class="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-muted/20 border border-border">
                     <img
                       id="foto-preview-img"
@@ -653,7 +654,7 @@ export function renderFormPageContent(state = {}) {
                     </button>
                   </div>
                   <div class="flex items-center justify-between gap-2 pt-1">
-                    <span class="text-xs text-muted-foreground truncate">Foto siap disimpan</span>
+                    <span class="text-xs text-muted-foreground truncate">Foto siap disimpan - seret foto baru untuk mengganti</span>
                     <button
                       type="button"
                       id="btn-trigger-change-foto"
@@ -668,6 +669,8 @@ export function renderFormPageContent(state = {}) {
                 <!-- Dropzone Unggah Foto -->
                 <div
                   id="foto-dropzone"
+                  data-file-drop
+                  data-file-drop-input="form-foto-input"
                   role="button"
                   tabindex="0"
                   aria-label="Unggah foto barang"
@@ -1122,6 +1125,7 @@ export function render(state = {}) {
  */
 export async function mount(container, ctx = {}) {
   currentContainer = container;
+  mountFileDropZones(container);
   currentUser = ctx.user || null;
 
   const mode = ctx.route === 'kelola-inventaris-ubah' ? 'edit' : 'tambah';
@@ -1239,6 +1243,7 @@ export async function mount(container, ctx = {}) {
  * Unmount halaman form.
  */
 export function unmount() {
+  unmountFileDropZones(currentContainer);
   document.removeEventListener('click', handleDocumentClick);
   document.removeEventListener('keydown', handleDocumentKeyDown);
   document.removeEventListener('input', handleDocumentInput);

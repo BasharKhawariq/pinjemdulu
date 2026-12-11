@@ -23,6 +23,7 @@ import { mockUsers } from '../data/users.js';
 import { renderOrganisasiLogo } from '../ui/organisasi-badge.js';
 import { renderEmptyState } from '../ui/empty-state.js';
 import { renderTableLoadingRow, renderContainerLoading } from '../ui/loading-state.js';
+import { mountFileDropZones, unmountFileDropZones } from '../ui/file-drop.js';
 
 const PAGE_SIZE = 5;
 
@@ -275,11 +276,11 @@ function renderForm(state) {
           <div class="flex items-center justify-between gap-6"><p class="text-base font-semibold text-slate-900">NIM</p><p class="break-all text-right text-base font-medium text-slate-800">${escapeHtml(user?.nim || '—')}</p></div>
           <div>
             <p class="mb-2 text-base font-semibold text-slate-900">Lampiran Surat</p>
-            <input type="file" data-file-input accept=".jpg,.jpeg,.png,.pdf" class="sr-only" tabindex="-1" aria-hidden="true" />
-            <button type="button" data-action="pick-file" data-autofocus aria-describedby="pj-file-hint"
+            <input id="pj-lampiran-input" type="file" data-file-input accept=".jpg,.jpeg,.png,.pdf" class="sr-only" tabindex="-1" aria-hidden="true" />
+            <button type="button" data-action="pick-file" data-file-drop data-file-drop-input="pj-lampiran-input" data-autofocus aria-describedby="pj-file-hint"
               class="flex min-h-[62px] w-full items-center gap-3 overflow-hidden rounded-2xl border border-slate-100 bg-white px-5 py-4 text-left transition-colors hover:bg-slate-50">
               <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-slate-400">${renderIcon('UploadCloud', 'h-5 w-5')}</span>
-              <span class="truncate text-base font-medium ${state.file ? 'text-slate-800' : 'text-slate-400'}" data-file-name>${escapeHtml(state.file ? state.file.name : 'Upload here')}</span>
+              <span class="truncate text-base font-medium ${state.file ? 'text-slate-800' : 'text-slate-400'}" data-file-name>${escapeHtml(state.file ? state.file.name : 'Seret file ke sini atau pilih file')}</span>
             </button>
             <p id="pj-file-hint" class="mt-2 text-xs ${state.error ? 'text-rose-600' : 'text-red-500'}" ${state.error ? 'role="alert"' : ''}>${escapeHtml(state.error || 'Maximum size 2MB')}</p>
           </div>
@@ -437,6 +438,7 @@ export function render() {
 
 export async function mount(root, ctx = {}) {
   rootElement = root;
+  mountFileDropZones(root);
   // Sesi hanya menyimpan data ringkas; profil lengkap (organisasi) diambil dari data pengguna.
   const sesi = ctx.user || null;
   user = sesi ? mockUsers.find((u) => String(u.nim) === String(sesi.nim)) || sesi : null;
@@ -522,6 +524,7 @@ export async function mount(root, ctx = {}) {
 }
 
 export function unmount() {
+  unmountFileDropZones(rootElement);
   if (rootElement && onClickHandler) rootElement.removeEventListener('click', onClickHandler);
   if (rootElement && onChangeHandler) rootElement.removeEventListener('change', onChangeHandler);
   if (onKeydownHandler) document.removeEventListener('keydown', onKeydownHandler);

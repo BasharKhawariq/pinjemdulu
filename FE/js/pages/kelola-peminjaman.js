@@ -23,6 +23,7 @@ import { compressImageToDataUrl } from "./kelola-inventaris-form.js";
 import { renderOrganisasiLogo } from "../ui/organisasi-badge.js";
 import { renderEmptyState } from "../ui/empty-state.js";
 import { renderContainerLoading, renderTableLoadingRow } from "../ui/loading-state.js";
+import { mountFileDropZones, unmountFileDropZones } from "../ui/file-drop.js";
 
 const OKI_LIST = [
   "BEM",
@@ -384,7 +385,7 @@ function renderModal() {
             </div>
             ${pickupData.tanggalError ? `<p id="pickup-date-error" role="alert" class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.tanggalError)}</p>` : ''}
           </div>
-          <div><p class="mb-2 text-sm font-semibold text-slate-900">Foto Barang</p><button type="button" data-action="choose-pickup-photo" ${isNotStarted ? 'disabled aria-disabled="true"' : ''} class="${photoButtonClass}">${pickupData.fotoPengambilan && !isNotStarted ? `<img src="${escapeHtml(pickupData.fotoPengambilan)}" alt="Foto barang" class="max-h-32 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-10 w-10 object-contain"><span class="text-xs font-semibold text-slate-700">Seret foto ke sini, atau Pilih File</span><span class="mt-1 text-[10px] text-slate-400">File harus berformat JPG atau PNG dengan ukuran maksimal 2 MB.</span>`}</button><input id="pickup-photo" type="file" accept="image/jpeg,image/png,image/jpg" ${isNotStarted ? 'disabled' : ''} class="sr-only">${pickupData.error ? `<p class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.error)}</p>` : ""}${pickupData.fotoError ? `<p role="alert" class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.fotoError)}</p>` : ""}</div>
+          <div><p class="mb-2 text-sm font-semibold text-slate-900">Foto Barang</p><button type="button" data-action="choose-pickup-photo" data-file-drop data-file-drop-input="pickup-photo" ${isNotStarted ? 'disabled aria-disabled="true"' : ''} class="${photoButtonClass}">${pickupData.fotoPengambilan && !isNotStarted ? `<img src="${escapeHtml(pickupData.fotoPengambilan)}" alt="Foto barang" class="max-h-32 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-10 w-10 object-contain"><span class="text-xs font-semibold text-slate-700">Seret foto ke sini, atau Pilih File</span><span class="mt-1 text-[10px] text-slate-400">File harus berformat JPG atau PNG dengan ukuran maksimal 2 MB.</span>`}</button><input id="pickup-photo" type="file" accept="image/jpeg,image/png,image/jpg" ${isNotStarted ? 'disabled' : ''} class="sr-only">${pickupData.error ? `<p class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.error)}</p>` : ""}${pickupData.fotoError ? `<p role="alert" class="mt-1 text-xs text-rose-600">${escapeHtml(pickupData.fotoError)}</p>` : ""}</div>
         </div>
         <div class="mt-6 flex justify-end gap-3"><button type="button" data-action="close-pickup" class="rounded-xl border border-slate-200 bg-white px-6 py-3 text-sm font-semibold text-slate-600 button-hover-soft-red">Batal</button><button type="button" data-action="submit-pickup" ${isNotStarted ? 'disabled class="rounded-xl bg-slate-300 px-6 py-3 text-sm font-semibold text-slate-500 cursor-not-allowed shadow-none"' : 'class="rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-white shadow-sm button-hover-soft-primary"'}>Kirim</button></div>
       </section>
@@ -636,6 +637,7 @@ export function render() {
 
 export async function mount(root) {
   rootElement = root;
+  mountFileDropZones(root);
   searchTerm = "";
   currentPage = 1;
   toastMessage = "";
@@ -1024,6 +1026,7 @@ export async function mount(root) {
 }
 
 export function unmount() {
+  unmountFileDropZones(rootElement);
   if (rootElement && clickHandler)
     rootElement.removeEventListener("click", clickHandler);
   if (rootElement && inputHandler)

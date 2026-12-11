@@ -16,6 +16,7 @@ import { validateFotoFile } from '../lib/inventaris-form.js';
 import { renderOrganisasiLogo } from '../ui/organisasi-badge.js';
 import { renderEmptyState } from '../ui/empty-state.js';
 import { renderContainerLoading, renderTableLoadingRow } from '../ui/loading-state.js';
+import { mountFileDropZones, unmountFileDropZones } from '../ui/file-drop.js';
 
 let isLoading = false;
 
@@ -457,8 +458,8 @@ function renderFormPengembalianPage() {
         </div>
         <div class="space-y-1.5">
           <label for="foto-kondisi" class="block text-sm font-medium text-slate-700">Foto Kondisi Barang Saat Dikembalikan</label>
-          <button type="button" data-action="choose-return-photo" class="flex min-h-[140px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 transition-colors hover:border-primary hover:bg-slate-50/70 focus:outline-none focus:ring-2 focus:ring-primary/20">
-            ${formData.fotoKondisi ? `<img src="${escapeHtml(formData.fotoKondisi)}" alt="Foto kondisi barang" class="max-h-40 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-9 w-9 object-contain"><span class="text-sm font-medium text-slate-700">Pilih foto kondisi barang</span><span class="mt-1 text-xs text-slate-400">Format JPG atau PNG</span>`}
+          <button type="button" data-action="choose-return-photo" data-file-drop data-file-drop-input="foto-kondisi" class="flex min-h-[140px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 transition-colors hover:border-primary hover:bg-slate-50/70 focus:outline-none focus:ring-2 focus:ring-primary/20">
+            ${formData.fotoKondisi ? `<img src="${escapeHtml(formData.fotoKondisi)}" alt="Foto kondisi barang" class="max-h-40 rounded-lg object-contain">` : `<img src="assets/img/Image-Dropbox.png" alt="" class="mb-2 h-9 w-9 object-contain"><span class="text-sm font-medium text-slate-700">Seret foto ke sini, atau pilih foto kondisi barang</span><span class="mt-1 text-xs text-slate-400">Format JPG atau PNG</span>`}
           </button>
           <input id="foto-kondisi" type="file" accept="image/jpeg,image/png,image/jpg" class="sr-only">
           ${formData.fotoError ? `<p class="text-sm text-rose-600">${escapeHtml(formData.fotoError)}</p>` : ''}
@@ -878,6 +879,7 @@ export function render() { return renderContent(); }
 
 export async function mount(root) {
   rootElement = root;
+  mountFileDropZones(root);
   searchTerm = '';
   currentPage = 1;
   clearToast({ removeDom: false });
@@ -1359,6 +1361,7 @@ export async function mount(root) {
 }
 
 export function unmount() {
+  unmountFileDropZones(rootElement);
   if (rootElement && clickHandler) rootElement.removeEventListener('click', clickHandler);
   if (rootElement && inputHandler) rootElement.removeEventListener('input', inputHandler);
   if (rootElement && changeHandler) rootElement.removeEventListener('change', changeHandler);

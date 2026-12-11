@@ -39,6 +39,7 @@ import { KONDISI_BARANG, LABEL_KONDISI } from '../lib/constants.js';
 import { renderKelolaTabs } from '../ui/kelola-tabs.js';
 import { renderOrganisasiBadge as renderSharedBadge, renderOrganisasiLogo } from '../ui/organisasi-badge.js';
 import { renderContainerLoading } from '../ui/loading-state.js';
+import { mountFileDropZones, unmountFileDropZones } from '../ui/file-drop.js';
 
 export const renderTabs = renderKelolaTabs;
 
@@ -773,6 +774,8 @@ export function renderFormModal({
             <label class="${labelClass()}">Foto Barang</label>
             <div
               id="foto-dropzone"
+              data-file-drop
+              data-file-drop-input="form-foto-input"
               class="mt-1 flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-border p-6 text-center transition hover:border-primary/50 hover:bg-accent/20 cursor-pointer"
             >
               <input
@@ -1731,6 +1734,7 @@ export function render(state = {}) {
  */
 export async function mount(container, ctx = {}) {
   currentContainer = container;
+  mountFileDropZones(container);
   currentUser = ctx.user || null;
 
   pageState = {
@@ -1788,6 +1792,7 @@ export async function mount(container, ctx = {}) {
  * Unmount halaman dan bersihkan event listener.
  */
 export function unmount() {
+  unmountFileDropZones(currentContainer);
   document.removeEventListener('click', handleDocumentClick);
   document.removeEventListener('keydown', handleDocumentKeyDown);
   document.removeEventListener('input', handleDocumentInput);
