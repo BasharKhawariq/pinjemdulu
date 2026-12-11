@@ -214,7 +214,6 @@ export const NAV_PJ = [
   { title: 'Peminjaman', href: '/pj/peminjaman' },
   { title: 'Jadwal', href: '/pj/jadwal' },
   { title: 'Pengembalian', href: '/pj/pengembalian' },
-  { title: 'Laporan', href: '/pj/laporan' },
   { title: 'Request PJ', href: '/pj/request-pj' },
   { title: 'Pengguna', href: '/pj/pengguna' },
 ];

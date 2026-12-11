@@ -11,9 +11,8 @@ Urutan eksekusinya penting:
 1. Ekstensi dan enum dibuat lebih dahulu.
 2. Fungsi pembantu tersedia sebelum tabel memakainya sebagai default atau validasi.
 3. Tabel dibuat sebelum indeks, trigger, view, dan fungsi proses bisnis.
-4. Materialized view dibuat setelah view sumbernya tersedia.
-5. Hak akses dan RLS dipasang setelah seluruh objek database selesai dibuat.
-6. Data uji dijalankan paling akhir dalam satu transaksi.
+4. Hak akses dan RLS dipasang setelah seluruh objek database selesai dibuat.
+5. Data uji dijalankan paling akhir dalam satu transaksi.
 
 Script tidak ditujukan untuk dijalankan berulang kali pada database yang sudah berisi objek dengan nama sama. Untuk development, gunakan database kosong baru atau hapus objek secara manual setelah memastikan tidak ada data penting.
 
@@ -330,10 +329,6 @@ Menggabungkan inventaris dengan kategori dan organisasi, serta menghitung unit k
 
 Memfilter `v_inventaris` agar hanya barang berkondisi `Baik` yang masuk katalog peminjaman.
 
-### `v_jadwal_peminjaman`
-
-Menyediakan jadwal per barang untuk kalender/detail. Status `Pengembalian` ditampilkan sebagai `Dipinjam` karena barang masih berada di luar.
-
 ### `v_peminjaman_detail`
 
 Menyatukan data peminjaman, peminjam, organisasi peminjam, inventaris, organisasi pemilik, dan PJ pemroses. BE memfilter hasil berdasarkan NIM peminjam atau organisasi pemilik.
@@ -362,33 +357,7 @@ Menghasilkan satu baris ringkasan per NIM: total peminjaman, pengajuan PJ, diset
 
 Menghasilkan ringkasan per organisasi untuk dashboard PJ dan badge sidebar, seperti jumlah pengajuan masuk, peminjaman aktif, pengembalian menunggu, dan request password.
 
-## 10. Materialized View dan Laporan
-
-### `mv_rekap_peminjaman_bulanan`
-
-Menyimpan agregasi historis per organisasi dan bulan: total pengajuan, total disetujui, total ditolak, unit dipinjam, dan pengembalian terlambat.
-
-Digunakan untuk laporan manajerial yang tidak harus real-time. Unique index pada organisasi dan bulan diperlukan agar refresh concurrent dapat dilakukan.
-
-### `mv_barang_terpopuler`
-
-Mengurutkan barang berdasarkan jumlah peminjaman per organisasi. `RANK()` memberi peringkat dan `LEFT JOIN` memastikan barang yang belum pernah dipinjam tetap dapat muncul dengan nilai nol.
-
-### `sp_refresh_laporan`
-
-Melakukan `REFRESH MATERIALIZED VIEW CONCURRENTLY` untuk kedua laporan. Pemakaiannya cocok melalui scheduler, misalnya pg_cron setiap 30 menit:
-
-```sql
-SELECT cron.schedule(
-  'refresh-laporan-pinjemdulu',
-  '*/30 * * * *',
-  'CALL public.sp_refresh_laporan()'
-);
-```
-
-Kartu dashboard real-time tidak memakai materialized view karena harus membaca kondisi transaksi terbaru.
-
-## 11. Keamanan dan Hak Akses
+## 10. Keamanan dan Hak Akses
 
 Blok `DO` mengaktifkan Row Level Security untuk seluruh tabel publik. Tidak adanya policy untuk role publik berarti akses langsung ditutup.
 
@@ -396,7 +365,7 @@ Query `REVOKE` mencabut akses tabel, sequence, function, dan routine dari `anon`
 
 Query `GRANT` memberikan akses penuh hanya kepada `service_role`, yang dipakai BE. Dengan pola ini, frontend tidak terhubung langsung ke tabel dan seluruh operasi melewati fungsi BE atau koneksi backend.
 
-## 12. Data Uji
+## 11. Data Uji
 
 Bagian data uji dibungkus `BEGIN ... COMMIT` agar seluruh seed bersifat atomik. Trigger user pada tabel transaksi dinonaktifkan sementara karena seed berisi tanggal historis yang sengaja tidak mengikuti aturan H+2.
 
@@ -415,7 +384,7 @@ Urutan data uji:
 
 Jika salah satu query gagal, seluruh seed di-rollback dan trigger kembali ke kondisi sebelum transaksi. Token `contoh-token` hanya untuk development dan harus dihapus atau diabaikan pada production.
 
-## 13. Contoh Alur Mekanisme
+## 12. Contoh Alur Mekanisme
 
 ### Pengajuan peminjaman
 
@@ -452,7 +421,7 @@ Jika salah satu query gagal, seluruh seed di-rollback dan trigger kembali ke kon
 5. Pengguna membuka tautan dan memanggil `sp_reset_password_dengan_token`.
 6. Token di-hash untuk pencarian, diverifikasi masa berlaku, lalu ditandai sudah digunakan.
 
-## 14. Catatan Operasional
+## 13. Catatan Operasional
 
 - Jalankan operasi bisnis melalui stored function, bukan insert/update langsung dari FE.
 - Jangan mengirim `password_hash` ke frontend.
@@ -460,5 +429,4 @@ Jika salah satu query gagal, seluruh seed di-rollback dan trigger kembali ke kon
 - Pastikan BE memfilter organisasi sesuai hasil `fn_pastikan_pj`.
 - File foto/lampiran disimpan di storage; database hanya menyimpan path.
 - Jangan menonaktifkan trigger di production.
-- Refresh materialized view secara berkala jika laporan dibutuhkan.
 - Backup database sebelum mengubah enum, constraint, atau fungsi proses bisnis.

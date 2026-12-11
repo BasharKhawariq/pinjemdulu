@@ -5,7 +5,7 @@
 
 import { html, raw, escapeHtml } from '../ui/html.js';
 import { inputClass, labelClass, buttonClass, alertClass } from '../ui/classes.js';
-import { renderIcon } from '../ui/icons.js';
+import { renderIcon, renderWhatsappFlag } from '../ui/icons.js';
 import { getCaptcha, login, lupaPassword } from '../services/auth.js';
 import { isMockEnabled } from '../services/client.js';
 import { mockUsers } from '../data/users.js';
@@ -22,6 +22,46 @@ let forgotModal = null;
 let forgotError = '';
 let pendingForgotNim = '';
 let pendingForgotWhatsapp = '';
+
+/**
+ * Format digit nomor WhatsApp lokal (tanpa kode negara) memakai tanda hubung.
+ * Contoh: "81234567890" -> "812-3456-7890". Prefix +62/0/62 dibuang.
+ * @param {string} num
+ * @returns {string}
+ */
+function formatNomorWa(num) {
+  if (!num) return '';
+  const digits = String(num).replace(/\D/g, '').replace(/^0+/, '').replace(/^62/, '');
+  if (digits.length <= 3) return digits;
+  if (digits.length <= 7) return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  return `${digits.slice(0, 3)}-${digits.slice(3, 7)}-${digits.slice(7, 12)}`;
+}
+
+/**
+ * Terapkan ulang format nomor WhatsApp pada input sambil mempertahankan posisi kursor.
+ * @param {HTMLInputElement} input
+ */
+function syncNomorWaInput(input) {
+  if (!input) return;
+  const prev = input.value;
+  const caret = input.selectionStart ?? prev.length;
+  const digitsBefore = (prev.slice(0, caret).match(/\d/g) || []).length;
+  const formatted = formatNomorWa(prev);
+  input.value = formatted;
+  let seen = 0;
+  let pos = formatted.length;
+  for (let i = 0; i < formatted.length; i += 1) {
+    if (/\d/.test(formatted[i])) {
+      seen += 1;
+      if (seen === digitsBefore) {
+        pos = i + 1;
+        break;
+      }
+    }
+  }
+  if (digitsBefore === 0) pos = 0;
+  input.setSelectionRange(pos, pos);
+}
 
 /**
  * Panel kiri: biru tua polos (tampilan latar animasi di-hold sementara).
@@ -92,7 +132,7 @@ function renderForgotPasswordPage() {
           <div class="flex w-full max-w-xl flex-1 flex-col">
             <div aria-label="Logo PinjemDulu" class="pd-login-brand mb-10 inline-flex items-center gap-3 self-start">
               <img src="assets/img/Logo-PinjemDulu.png" alt="Logo PinjemDulu" class="h-[42px] w-[42px] shrink-0 rounded-[14px] object-contain shadow-sm sm:h-[44px] sm:w-[44px]" />
-              <span class="flex items-baseline text-2xl font-extrabold tracking-tight"><span class="text-zinc-900">Pinjem</span><span class="text-primary">Dulu</span></span>
+              <span class="flex items-baseline text-2xl font-bold tracking-tight"><span class="text-zinc-900">Pinjem</span><span class="text-primary">Dulu</span></span>
             </div>
             <div class="pd-login-intro mb-8">
               <p class="mb-2 text-sm font-medium text-zinc-500">Selamat Datang Kembali!</p>
@@ -107,7 +147,21 @@ function renderForgotPasswordPage() {
               </div>
               <div>
                 <label for="forgot-whatsapp" class="${labelClass('mb-2 block text-zinc-600')}">No. Whatsapp<span class="ml-0.5 text-rose-500">*</span></label>
-                <input id="forgot-whatsapp" name="whatsapp" type="tel" inputmode="tel" value="${escapeHtml(pendingForgotWhatsapp)}" placeholder="Masukkan nomor whatsapp yang bisa dihubungi" class="${inputClass('h-12 rounded-2xl px-4 py-3')}" required />
+                <div class="flex items-center overflow-hidden rounded-2xl border border-slate-200 bg-white focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/10">
+                  <span class="inline-flex h-12 items-center border-r border-slate-200 bg-slate-50 px-3.5 text-sm font-medium text-slate-600">+62</span>
+                  <input
+                    id="forgot-whatsapp"
+                    name="whatsapp"
+                    type="tel"
+                    inputmode="tel"
+                    autocomplete="tel"
+                    value="${escapeHtml(formatNomorWa(pendingForgotWhatsapp))}"
+                    placeholder="812-3456-7890"
+                    class="h-12 flex-1 border-0 border-none bg-transparent px-3 text-sm text-slate-800 outline-none ring-0 shadow-none focus:border-0 focus:border-none focus:outline-none focus:ring-0 focus:shadow-none"
+                    required
+                  />
+                  <span class="flex items-center justify-center pr-4">${renderWhatsappFlag()}</span>
+                </div>
                 <p id="forgot-whatsapp-error" class="mt-1 text-xs text-rose-600 hidden"></p>
               </div>
               <div class="flex w-full items-center gap-3 pt-1">
@@ -417,13 +471,18 @@ export function mount(root) {
 
       if (hasError) return;
       pendingForgotNim = nim;
-      pendingForgotWhatsapp = whatsapp;
+      pendingForgotWhatsapp = `+62 ${formatNomorWa(whatsapp)}`;
       forgotError = '';
 
       // Selalu tampilkan konfirmasi terlebih dahulu. Validasi format dan kecocokan
       // nomor WhatsApp dilakukan setelah pengguna menekan Kirim pada modal konfirmasi.
       forgotModal = 'confirm';
       root.innerHTML = render();
+    });
+    root.addEventListener('input', (event) => {
+      if (event.target?.id === 'forgot-whatsapp') {
+        syncNomorWaInput(event.target);
+      }
     });
     root.dataset.authViewHandlers = 'true';
   }

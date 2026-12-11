@@ -40,7 +40,7 @@ foreach (['helpers', 'db', 'auth', 'storage'] as $f) {
 }
 foreach (['_util','akun','katalog','pengajuan_saya','pengajuan_pj','kelola_inventaris',
           'kelola_kategori','kelola_peminjaman','kelola_pengembalian','kelola_pengajuan_pj',
-          'kelola_pengguna','laporan'] as $h) {
+          'kelola_pengguna'] as $h) {
     require_once __DIR__ . "/handlers/$h.php";
 }
 

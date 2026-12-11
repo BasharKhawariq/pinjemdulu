@@ -303,24 +303,15 @@ FROM v_pengembalian_detail
 WHERE id_organisasi_pemilik = (SELECT id_organisasi FROM organisasi WHERE singkatan = 'BEM')
 ORDER BY tgl_selesai;
 
--- B7. Laporan manajerial (materialized view): rekap per OKI per bulan
-SELECT oki_pemilik, bulan, total_pengajuan, total_disetujui, total_ditolak, total_unit_dipinjam, total_dikembalikan_terlambat
-FROM mv_rekap_peminjaman_bulanan ORDER BY oki_pemilik, bulan;
-
--- B8. Barang terpopuler (peringkat 1 tiap OKI)
-SELECT oki.singkatan AS oki, m.nama_barang, m.nama_kategori, m.total_peminjaman, m.peringkat
-FROM mv_barang_terpopuler m JOIN organisasi oki ON oki.id_organisasi = m.id_organisasi_pemilik
-WHERE m.peringkat = 1 AND m.total_peminjaman > 0 ORDER BY oki.singkatan;
-
--- B9. GROUP BY / HAVING: OKI peminjam dengan pengajuan ditolak
+-- B7. GROUP BY / HAVING: OKI peminjam dengan pengajuan ditolak
 SELECT oki_peminjam, count(*) AS ditolak
 FROM v_peminjaman_detail WHERE status = 'Ditolak' GROUP BY oki_peminjam HAVING count(*) >= 1;
 
--- B10. Subquery: barang yang belum pernah dipinjam
+-- B8. Subquery: barang yang belum pernah dipinjam
 SELECT nama_barang, singkatan FROM v_inventaris
 WHERE id_inventaris NOT IN (SELECT id_inventaris FROM peminjaman) ORDER BY singkatan, nama_barang;
 
--- B11. Rencana eksekusi query kalender (memakai idx_peminjaman_kuota)
+-- B9. Rencana eksekusi query kalender (memakai idx_peminjaman_kuota)
 EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
 SELECT * FROM peminjaman
 WHERE id_inventaris = (SELECT id_inventaris FROM inventaris WHERE nama_barang = 'Tenda Dome 4P')

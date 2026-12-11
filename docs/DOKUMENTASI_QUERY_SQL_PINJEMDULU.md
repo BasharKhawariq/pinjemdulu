@@ -25,8 +25,7 @@ kategori, inventaris, transaksi, dan permintaan. - Menjaga integritas
 data melalui constraint. - Menjalankan validasi aturan bisnis. -
 Mengatur perubahan status dan sinkronisasi antar-tabel. - Menyediakan
 data siap tampil melalui view. - Mempercepat pencarian melalui index. -
-Menyediakan rekap laporan melalui materialized view. - Membatasi akses
-data melalui privilege dan Row Level Security (RLS).
+Membatasi akses data melalui privilege dan Row Level Security (RLS).
 
 ### 1.1 Arsitektur pemakaian query
 
@@ -45,8 +44,8 @@ data melalui privilege dan Row Level Security (RLS).
                           pengguna/organisasi.    
 
   PostgreSQL / Supabase   Menyimpan data dan      Tabel, constraint, function,
-                          menegakkan aturan       trigger, view, index,
-                          final.                  materialized view, RLS.
+                          menegakkan aturan       trigger, view, index, RLS.
+                          final.                  
   ----------------------------------------------------------------------------
 
 Validasi di FE berguna untuk pengalaman pengguna, tetapi validasi final
@@ -77,8 +76,8 @@ database.
                           pencarian, filter       `v_inventaris`, index
                           kategori, pagination.   inventaris/kategori.
 
-  Inventaris --- Detail   Informasi barang,       `v_inventaris`,
-  Barang                  pemilik, kondisi, stok  `v_jadwal_peminjaman`.
+  Inventaris --- Detail   Informasi barang,       `v_inventaris`.
+  Barang                  pemilik, kondisi, stok
                           tersedia, jadwal.       
 
   Inventaris --- Kalender Ketersediaan per        `fn_kalender_ketersediaan`,
@@ -344,9 +343,6 @@ JOIN kompleks di setiap endpoint.
                                 aturan katalog,         Peminjam.
                                 termasuk penyaringan    
                                 kondisi barang.         
-
-  `v_jadwal_peminjaman`         Jadwal peminjaman aktif Detail Barang → Jadwal
-                                per barang.             Peminjaman.
 
   `v_peminjaman_detail`         Detail peminjaman       Dashboard Peminjam,
                                 digabung peminjam,      Pengajuan Saya, daftar
@@ -627,32 +623,7 @@ fungsional, bukan kontrak API lengkap.
 
 ------------------------------------------------------------------------
 
-## 8. Materialized view dan laporan
-
-  -------------------------------------------------------------------------------
-  Objek                           Mekanisme               Penerapan
-  ------------------------------- ----------------------- -----------------------
-  `mv_rekap_peminjaman_bulanan`   Menyimpan agregasi      Laporan/rekap bulanan.
-                                  transaksi per OKI dan   
-                                  bulan.                  
-
-  `mv_barang_terpopuler`          Menyimpan jumlah        Laporan barang paling
-                                  peminjaman per barang   sering dipinjam.
-                                  dan peringkat.          
-
-  `sp_refresh_laporan()`          Memperbarui             Scheduler atau proses
-                                  materialized view       admin/BE.
-                                  laporan.                
-  -------------------------------------------------------------------------------
-
-Materialized view menyimpan hasil query dan tidak otomatis berubah
-setiap ada transaksi. Diperlukan proses refresh. Gunakan view biasa
-untuk data operasional terbaru dan materialized view untuk laporan yang
-dapat diperbarui berkala.
-
-------------------------------------------------------------------------
-
-## 9. Keamanan dan hak akses
+## 8. Keamanan dan hak akses
 
   -----------------------------------------------------------------------------
   Konfigurasi                   Fungsi                  Dampak
@@ -688,7 +659,7 @@ hanya dengan menyembunyikan tombol di UI.
 
 ------------------------------------------------------------------------
 
-## 10. File `02_pengujian.sql`
+## 9. File `02_pengujian.sql`
 
 File pengujian memiliki dua peran: 1. Menguji integritas dan aturan
 database. 2. Memberikan contoh query pembacaan data yang dibutuhkan
@@ -743,9 +714,9 @@ subquery, dan `EXPLAIN ANALYZE`.
 
 ------------------------------------------------------------------------
 
-## 11. Alur proses lintas modul
+## 10. Alur proses lintas modul
 
-### 11.1 Peminjaman sampai selesai
+### 10.1 Peminjaman sampai selesai
 
 1.  Peminjam membuka detail barang.
 2.  BE membaca view inventaris/jadwal dan meminta data kalender.
@@ -768,7 +739,7 @@ subquery, dan `EXPLAIN ANALYZE`.
 14. Riwayat transaksi dibaca melalui view; audit status tersedia melalui
     `log_aktivitas` untuk kebutuhan internal.
 
-### 11.2 Pengajuan menjadi PJ
+### 10.2 Pengajuan menjadi PJ
 
 1.  Peminjam mengirim permohonan melalui modul Pengajuan PJ.
 2.  BE memanggil `sp_ajukan_pj(...)`.
@@ -778,7 +749,7 @@ subquery, dan `EXPLAIN ANALYZE`.
 6.  Jika disetujui, mekanisme database memperbarui role sesuai aturan
     skema.
 
-### 11.3 Lupa password
+### 10.3 Lupa password
 
 1.  Pengguna mengirim NIM dan data permintaan.
 2.  BE memanggil `sp_ajukan_lupa_password(...)`.
@@ -791,7 +762,7 @@ subquery, dan `EXPLAIN ANALYZE`.
 
 ------------------------------------------------------------------------
 
-## 12. Pedoman khusus untuk coding agent
+## 11. Pedoman khusus untuk coding agent
 
 Saat mengerjakan fitur PinjemDulu, ikuti aturan berikut:
 
@@ -819,9 +790,7 @@ Saat mengerjakan fitur PinjemDulu, ikuti aturan berikut:
     internal.
 11. **Periksa file pengujian.** Jalankan atau sesuaikan skenario relevan
     dari `02_pengujian.sql` saat mengubah alur database.
-12. **Jangan anggap materialized view real-time.** Pastikan mekanisme
-    refresh laporan berjalan.
-13. **Jika dokumentasi dan SQL berbeda, verifikasi SQL aktual.** Catat
+12. **Jika dokumentasi dan SQL berbeda, verifikasi SQL aktual.** Catat
     ketidaksesuaian dan jangan mengubah skema berdasarkan asumsi.
 
 ### Checklist sebelum menyelesaikan perubahan
@@ -837,7 +806,7 @@ Saat mengerjakan fitur PinjemDulu, ikuti aturan berikut:
 
 ------------------------------------------------------------------------
 
-## 13. Ringkasan
+## 12. Ringkasan
 
   -----------------------------------------------------------------------
   Jenis objek SQL         Peran                   Contoh
@@ -862,15 +831,12 @@ Saat mengerjakan fitur PinjemDulu, ikuti aturan berikut:
   Index                   Mempercepat pencarian.  Filter organisasi,
                                                   status, jadwal, log.
 
-  Materialized view       Menyimpan agregasi      Rekap bulanan dan
-                          laporan.                barang terpopuler.
-
   RLS/privilege           Membatasi akses         Akses backend dan
                           database.               perlindungan tabel.
   -----------------------------------------------------------------------
 
 **Kesimpulan:** query SQL PinjemDulu menjadi fondasi penyimpanan, proses
-bisnis, validasi, penyediaan data, laporan, audit, dan keamanan. Gunakan
+bisnis, validasi, penyediaan data, audit, dan keamanan. Gunakan
 dokumen ini sebagai peta navigasi, tetapi verifikasi detail teknis dan
 kontrak objek pada `01_skema_final.sql` serta skenario pada
 `02_pengujian.sql` sebelum menulis atau mengubah kode.

@@ -104,6 +104,3 @@ Akses: **publik**, **user** (semua role), **peminjam** (hanya Peminjam), **pj** 
 | `GET /api/kelola-pengguna/request-password`, `.../{id}` | filter `status=Menunggu,Dikonfirmasi` |
 | `POST /api/kelola-pengguna/request-password/{id}/proses` | buat token 24 jam; respons `{tautanReset, pesan, waUrl, berlakuSampai}` (token hanya muncul sekali) |
 | `POST /api/kelola-pengguna/request-password/{id}/konfirmasi` | `pesan` (teks yang dikirim ke peminjam) |
-| `GET /api/laporan/rekap?tahun=` | rekap bulanan OKI |
-| `GET /api/laporan/barang-populer?limit=` | barang terpopuler OKI |
-| `POST /api/laporan/refresh` | segarkan laporan (maks 3x / 10 menit) |

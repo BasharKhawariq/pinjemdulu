@@ -21,19 +21,16 @@
    - [trg_request_pj_validasi / trg_request_pj_validasi](#8-trg_request_pj_validasi--trg_request_pj_validasi)
    - [trg_request_pj_proses / trg_request_pj_proses](#9-trg_request_pj_proses--trg_request_pj_proses)
    - [trg_log_status (Audit Trail Perubahan Status)](#10-trg_log_status-trg_log_peminjaman-trg_log_pengembalian-trg_log_request_pj-trg_log_request_pass)
-3. [Views & Materialized Views](#3-views--materialized-views)
+3. [Views](#3-views)
    - [v_inventaris](#1-v_inventaris)
    - [v_katalog_inventaris](#2-v_katalog_inventaris)
-   - [v_jadwal_peminjaman](#3-v_jadwal_peminjaman)
-   - [v_peminjaman_detail](#4-v_peminjaman_detail)
-   - [v_pengembalian_detail](#5-v_pengembalian_detail)
-   - [v_request_pj_detail](#6-v_request_pj_detail)
-   - [v_request_password_detail](#7-v_request_password_detail)
-   - [v_pengguna](#8-v_pengguna)
-   - [v_dashboard_peminjam](#9-v_dashboard_peminjam)
-   - [v_dashboard_pj](#10-v_dashboard_pj)
-   - [mv_rekap_peminjaman_bulanan (Materialized View)](#11-mv_rekap_peminjaman_bulanan)
-   - [mv_barang_terpopuler (Materialized View)](#12-mv_barang_terpopuler)
+   - [v_peminjaman_detail](#3-v_peminjaman_detail)
+   - [v_pengembalian_detail](#4-v_pengembalian_detail)
+   - [v_request_pj_detail](#5-v_request_pj_detail)
+   - [v_request_password_detail](#6-v_request_password_detail)
+   - [v_pengguna](#7-v_pengguna)
+   - [v_dashboard_peminjam](#8-v_dashboard_peminjam)
+   - [v_dashboard_pj](#9-v_dashboard_pj)
 4. [Helper & Calculation Functions](#4-helper--calculation-functions)
    - [fn_hari_ini](#1-fn_hari_ini)
    - [fn_kalender_ketersediaan](#2-fn_kalender_ketersediaan)
@@ -59,7 +56,6 @@
    - [sp_tolak_pengembalian](#15-sp_tolak_pengembalian)
    - [sp_ajukan_pj](#16-sp_ajukan_pj)
    - [sp_proses_request_pj](#17-sp_proses_request_pj)
-   - [sp_refresh_laporan](#18-sp_refresh_laporan-native-procedure)
 6. [Prinsip Desain & Alasan Pendekatan Database-First](#6-prinsip-desain--alasan-pendekatan-database-first)
 
 ---
@@ -83,11 +79,9 @@ Sistem PinjemDulu menerapkan arsitektur *Database-First Integrity*. Seluruh tabe
 | :--- | :---: | :--- |
 | **Trigger Events** | **16** | Dipasang pada tabel `pengguna`, `inventaris`, `peminjaman`, `pengembalian`, `request_pj`, `request_password`. |
 | **Trigger Functions** | **10** | Fungsi PL/pgSQL yang dieksekusi secara otomatis oleh trigger event. |
-| **Standard Views** | **10** | Abstraksi query JOIN kompleks dan penyaring data aman non-kredensial (`security_invoker`). |
-| **Materialized Views** | **2** | Caching agregasi data historis manajerial (`mv_rekap_peminjaman_bulanan`, `mv_barang_terpopuler`). |
+| **Standard Views** | **9** | Abstraksi query JOIN kompleks dan penyaring data aman non-kredensial (`security_invoker`). |
 | **Query & Helper Functions** | **6** | Fungsi kalkulasi ketersediaan, filter tanggal WIB, login hash, dan verifikasi role. |
 | **Stored Procedures (`sp_*`)**| **17** | Operasi atomik proses bisnis (ACID transactions) yang dipanggil backend via RPC. |
-| **Native Procedure** | **1** | Prosedur refresh laporan (`CALL sp_refresh_laporan()`). |
 
 ---
 
@@ -257,7 +251,7 @@ Trigger dan fungsinya bertindak sebagai benteng pertahanan integritas bisnis tin
 
 ---
 
-## 3. Views & Materialized Views
+## 3. Views
 
 View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan dengan menyembunyikan kolom sensitif (`password_hash`, token rahasia), dan mengabstraksikan kalkulasi status bisnis langsung di database. Seluruh view dikonfigurasi dengan `security_invoker = true`.
 
@@ -292,21 +286,7 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
 
 ---
 
-### 3. `v_jadwal_peminjaman`
-
-* **Nama:** `v_jadwal_peminjaman`
-* **Table Terkait:** `peminjaman`
-* **Fungsi:** Menampilkan jadwal penggunaan barang aktif pada modal kalender/detail barang bagi publik.
-* **Dampak atau Hasil:**
-  * Mengambil data peminjaman berstatus `'Disetujui'`, `'Dipinjam'`, dan `'Pengembalian'`.
-  * Mengabstraksi status internal `'Pengembalian'` menjadi label ramah pengguna `'Dipinjam'`.
-  * Menyembunyikan identitas peminjam (NIM/Nama) sehingga privasi mahasiswa terlindungi.
-* **Alasan Mengapa Dibuat View:**
-  * **Alasan Pemilihan View:** Mengamankan privasi data peminjam (*data masking/privasi*) dan menstandarisasi label status yang ditampilkan pada komponen kalender frontend.
-
----
-
-### 4. `v_peminjaman_detail`
+### 3. `v_peminjaman_detail`
 
 * **Nama:** `v_peminjaman_detail`
 * **Table Terkait:** `peminjaman`, `pengguna`, `organisasi`, `inventaris`, `kategori`
@@ -316,11 +296,11 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
   * Backend Peminjam cukup memfilter `WHERE nim_peminjam = :nim`.
   * Backend Penanggung Jawab cukup memfilter `WHERE id_organisasi_pemilik = :org`.
 * **Alasan Mengapa Dibuat View:**
-  * **Alasan Pemilihan View:** Mencegah developer menulis ulang query `JOIN` 6 tabel berulang-ulang di berbagai file handler backend (`pengajuan_saya.php`, `kelola_peminjaman.php`, `laporan.php`). Meningkatkan kecepatan kueri dan kemudahan *maintenance*.
+  * **Alasan Pemilihan View:** Mencegah developer menulis ulang query `JOIN` 6 tabel berulang-ulang di berbagai file handler backend (`pengajuan_saya.php`, `kelola_peminjaman.php`). Meningkatkan kecepatan kueri dan kemudahan *maintenance*.
 
 ---
 
-### 5. `v_pengembalian_detail`
+### 4. `v_pengembalian_detail`
 
 * **Nama:** `v_pengembalian_detail`
 * **Table Terkait:** `pengembalian`, `peminjaman`, `pengguna`, `organisasi`, `inventaris`, `kategori`
@@ -334,7 +314,7 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
 
 ---
 
-### 6. `v_request_pj_detail`
+### 5. `v_request_pj_detail`
 
 * **Nama:** `v_request_pj_detail`
 * **Table Terkait:** `request_pj`, `pengguna`, `organisasi`
@@ -347,7 +327,7 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
 
 ---
 
-### 7. `v_request_password_detail`
+### 6. `v_request_password_detail`
 
 * **Nama:** `v_request_password_detail`
 * **Table Terkait:** `request_password`, `pengguna`, `organisasi`
@@ -360,7 +340,7 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
 
 ---
 
-### 8. `v_pengguna`
+### 7. `v_pengguna`
 
 * **Nama:** `v_pengguna`
 * **Table Terkait:** `pengguna`, `organisasi`
@@ -373,7 +353,7 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
 
 ---
 
-### 9. `v_dashboard_peminjam`
+### 8. `v_dashboard_peminjam`
 
 * **Nama:** `v_dashboard_peminjam`
 * **Table Terkait:** `pengguna`, `peminjaman`, `request_pj`, `pengembalian`
@@ -386,7 +366,7 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
 
 ---
 
-### 10. `v_dashboard_pj`
+### 9. `v_dashboard_pj`
 
 * **Nama:** `v_dashboard_pj`
 * **Table Terkait:** `organisasi`, `v_peminjaman_detail`, `v_inventaris`, `pengembalian`, `request_pj`, `request_password`, `inventaris`
@@ -395,32 +375,6 @@ View menyederhanakan kueri multi-tabel yang kompleks, meningkatkan keamanan deng
   * Menghitung secara real-time: pengajuan pinjam baru, barang rusak, barang tersedia, pengembalian terlambat, total unit aset, antrean persetujuan PJ, pengembalian menunggu, dan request password menunggu.
 * **Alasan Mengapa Dibuat View:**
   * **Alasan Pemilihan View:** Memungkinkan navigasi sidebar PJ menampilkan badge notifikasi secara reaktif hanya dengan satu baris hasil kueri berbasis ID organisasi.
-
----
-
-### 11. `mv_rekap_peminjaman_bulanan` (Materialized View)
-
-* **Nama:** `mv_rekap_peminjaman_bulanan`
-* **Table Terkait:** `peminjaman`, `inventaris`, `organisasi`, `pengembalian`
-* **Fungsi:** Menyajikan rekapitulasi data manajerial peminjaman per bulan per OKI (total pengajuan, total disetujui, total ditolak, total unit dipinjam, dan total keterlambatan).
-* **Dampak atau Hasil:**
-  * Hasil agregasi berat disimpan secara fisik di disk PostgreSQL, dilengkapi indeks unik `uq_mv_rekap ON (id_organisasi_pemilik, bulan)`.
-  * Kueri laporan bulanan selesai dieksekusi dalam hitungan milidetik (< 5 ms).
-* **Alasan Mengapa Dibuat Materialized View:**
-  * **Alasan Pemilihan Materialized View:** Memisahkan beban operasional harian (*OLTP*) dengan beban analitik manajerial (*OLAP*). Menghindari proses *full-table scan* terhadap ribuan baris riwayat peminjaman setiap kali menu laporan manajerial dibuka.
-
----
-
-### 12. `mv_barang_terpopuler` (Materialized View)
-
-* **Nama:** `mv_barang_terpopuler`
-* **Table Terkait:** `inventaris`, `kategori`, `peminjaman`
-* **Fungsi:** Menghasilkan peringkat (*ranking*) inventaris yang paling sering dipinjam per organisasi pemilik untuk analisis utilisasi aset.
-* **Dampak atau Hasil:**
-  * Menggunakan *Window Function* `RANK() OVER (PARTITION BY i.id_organisasi ORDER BY COUNT(p.id_peminjaman) DESC)`.
-  * Hasil peringkat tersimpan secara statis di disk database dengan indeks unik `uq_mv_populer ON (id_inventaris)`.
-* **Alasan Mengapa Dibuat Materialized View:**
-  * **Alasan Pemilihan Materialized View:** Perhitungan fungsi window `RANK()` dan agregasi peminjaman lintas waktu memerlukan alokasi komputasi CPU dan memori yang intensif. Menggunakan Materialized View menjamin performa dashboard analitik tetap optimal.
 
 ---
 
@@ -734,23 +688,6 @@ Seluruh alur transaksi bisnis dibungkus ke dalam Stored Procedure / Function PL/
 
 ---
 
-### 18. `sp_refresh_laporan` (Native Procedure)
-
-* **Nama:** `sp_refresh_laporan()` (Dipanggil melalui sintaks SQL: `CALL sp_refresh_laporan();`)
-* **Table Terkait:** `mv_rekap_peminjaman_bulanan`, `mv_barang_terpopuler`
-* **Fungsi:** Menyegarkan isi data fisik kedua Materialized View secara konkuren tanpa mengunci pembacaan data (*non-blocking refresh*).
-* **Dampak atau Hasil:**
-  * Menjalankan:
-    ```sql
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_rekap_peminjaman_bulanan;
-    REFRESH MATERIALIZED VIEW CONCURRENTLY mv_barang_terpopuler;
-    ```
-  * Data analitik manajerial diperbarui dengan snapshot data terkini tanpa mengganggu query baca yang sedang berjalan dari antarmuka dashboard.
-* **Alasan Mengapa Dibuat Stored Procedure (Native `PROCEDURE`):**
-  * **Alasan Pemilihan Native Procedure:** Perintah `REFRESH MATERIALIZED VIEW` di PostgreSQL tidak dapat dijalankan di dalam fungsi PL/pgSQL biasa (`FUNCTION`) yang berjalan dalam konteks sub-transaksi kueri `SELECT`. Prosedur dengan kata kunci `CREATE PROCEDURE` memungkinkan kontrol transaksi penuh dan dapat dijadwalkan secara otomatis setiap 30 menit melalui ekstensi `pg_cron` maupun dipanggil manual melalui endpoint pemeliharaan sistem.
-
----
-
 ## 6. Prinsip Desain & Alasan Pendekatan Database-First
 
 Mengapa PinjemDulu memilih mengimplementasikan aturan bisnis pada Trigger, View, Function, dan Stored Procedure dibandingkan hanya menuliskannya di lapisan kode PHP Backend?
@@ -761,7 +698,7 @@ Mengapa PinjemDulu memilih mengimplementasikan aturan bisnis pada Trigger, View,
 | **Keamanan Kredensial** | Hash password dan token rahasia ditarik ke memori PHP, berisiko bocor saat terjadi dump error, logging debug, atau celah API. | **Terenkapsulasi Penuh.** Fungsi `fn_login` dan `sp_reset_password_dengan_token` mengolah hash secara internal. View mengecualikan field sensitif. |
 | **Konsistensi Transisi Status** | Kode PHP di berbagai handler dapat salah mengupdate status secara acak (misal melompat dari Diajukan ke Selesai). | **Mesin Status Terkunci.** Trigger FSM menolak transisi status ilegal di level database engine tanpa peduli dari mana perintah UPDATE berasal. |
 | **Isolasi Multi-Tenant Organisasi** | Mengandalkan developer menuliskan `WHERE id_organisasi = ...` secara benar di setiap query SQL aplikasi. | **Diproteksi Guard Database.** Fungsi `fn_pastikan_pj()` memverifikasi wewenang aktor di setiap eksekusi prosedur manajemen data. |
-| **Performa Kueri & Agregasi** | Aplikasi menjalankan puluhan kueri terpisah untuk merangkai data dashboard dan riwayat peminjaman. | **Efisien & Ter-cache.** Menggunakan *Views* gabungan 6 tabel terindeks dan *Materialized Views* untuk laporan analitik secepat kilat. |
+| **Performa Kueri & Agregasi** | Aplikasi menjalankan puluhan kueri terpisah untuk merangkai data dashboard dan riwayat peminjaman. | **Efisien.** Query multi-tabel dipusatkan pada *Views* terindeks dan *stored function*, sehingga data dashboard, katalog, dan riwayat tersaji ringkas tanpa memperlambat transaksi. |
 | **Audit Forensik Data** | Tergantung pada baris logging manual di script controller; rawan terlewat jika terjadi error. | **Audit Trail Otomatis.** Trigger `trg_log_status` menjamin setiap perpindahan status transaksi tercatat ke `log_aktivitas` tanpa kecuali. |
 
 ---

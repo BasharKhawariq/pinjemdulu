@@ -90,8 +90,4 @@ return [
     ['PUT',  '/api/kelola-pengguna/{nim}/status', 'h_kuser_status',         'pj'],
     ['GET',  '/api/kelola-pengguna/{nim}',        'h_kuser_detail',         'pj'],
     ['PUT',  '/api/kelola-pengguna/{nim}',        'h_kuser_ubah',           'pj'],
-
-    ['GET',  '/api/laporan/rekap',                'h_laporan_rekap',        'pj'],
-    ['GET',  '/api/laporan/barang-populer',       'h_laporan_populer',      'pj'],
-    ['POST', '/api/laporan/refresh',              'h_laporan_refresh',      'pj'],
 ];

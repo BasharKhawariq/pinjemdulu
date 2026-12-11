@@ -1,5 +1,5 @@
 # Dokumentasi Objek Database PinjemDulu
-## Views, Materialized Views, Triggers, Functions, & Stored Procedures
+## Views, Triggers, Functions, & Stored Procedures
 
 > **DBMS:** PostgreSQL 15+ / Supabase  
 > **Berkas Sumber Skema:** [`BE/database/01_skema_final.sql`](../BE/database/01_skema_final.sql)  
@@ -11,18 +11,16 @@
 
 | Kategori Objek | Total | Komponen / Daftar Objek |
 | :--- | :---: | :--- |
-| **Views** | **10** | `v_inventaris`, `v_katalog_inventaris`, `v_jadwal_peminjaman`, `v_peminjaman_detail`, `v_pengembalian_detail`, `v_request_pj_detail`, `v_request_password_detail`, `v_pengguna`, `v_dashboard_peminjam`, `v_dashboard_pj` |
-| **Materialized Views** | **2** | `mv_rekap_peminjaman_bulanan`, `mv_barang_terpopuler` |
+| **Views** | **9** | `v_inventaris`, `v_katalog_inventaris`, `v_peminjaman_detail`, `v_pengembalian_detail`, `v_request_pj_detail`, `v_request_password_detail`, `v_pengguna`, `v_dashboard_peminjam`, `v_dashboard_pj` |
 | **Triggers** | **16** | 12 trigger aturan bisnis, validasi kuota, & mesin status + 4 trigger pembaruan otomatis timestamp `updated_at` |
 | **Trigger Functions** | **10** | `trg_pengguna_password_default`, `trg_set_updated_at`, `trg_validasi_peminjaman`, `trg_peminjaman_transisi`, `trg_validasi_ubah_inventaris`, `trg_validasi_pengembalian`, `trg_pengembalian_sinkron`, `trg_request_pj_validasi`, `trg_request_pj_proses`, `trg_log_status` |
 | **Helper & Logic Functions** | **6** | `fn_hari_ini`, `fn_kalender_ketersediaan`, `fn_maks_unit_tersedia`, `fn_jadwal_berdekatan`, `fn_pastikan_pj`, `fn_login` |
 | **Stored Procedures (`sp_*`)** | **17** | `sp_ubah_password`, `sp_ajukan_lupa_password`, `sp_proses_request_password`, `sp_konfirmasi_request_password`, `sp_reset_password_dengan_token`, `sp_tambah_pengguna`, `sp_ubah_pengguna`, `sp_set_status_akun`, `sp_hapus_inventaris`, `sp_ajukan_peminjaman`, `sp_proses_peminjaman`, `sp_pengambilan_barang`, `sp_ajukan_pengembalian`, `sp_setujui_pengembalian`, `sp_tolak_pengembalian`, `sp_ajukan_pj`, `sp_proses_request_pj` |
-| **Native Procedure (`CALL`)** | **1** | `sp_refresh_laporan` |
-| **TOTAL KESELURUHAN** | **62** | **Arsitektur Database Terenkapsulasi Penuh (*Database-First Integrity*)** |
+| **TOTAL KESELURUHAN** | **58** | **Arsitektur Database Terenkapsulasi Penuh (*Database-First Integrity*)** |
 
 ---
 
-## 2. Views (Total: 10)
+## 2. Views (Total: 9)
 
 Seluruh View dikonfigurasi dengan `security_invoker = true` (atau view aman default) agar hak akses baris mengikuti pengguna yang memanggilnya dan secara ketat **tidak mengekspos kolom kredensial sensitif** seperti `password_hash` atau token asli.
 
@@ -38,19 +36,13 @@ Seluruh View dikonfigurasi dengan `security_invoker = true` (atau view aman defa
 - **Hubungan Tabel:** Menginduk pada `v_inventaris` (`inventaris`, `kategori`, `organisasi`, `peminjaman`).
 - **Dampak:** Memastikan barang berkondisi `Rusak` tidak akan pernah tampil di katalog peminjam. Backend tinggal menyaring `WHERE id_organisasi <> <OKI peminjam>` agar PJ tidak meminjam barang milik organisasinya sendiri.
 
-### 3. `v_jadwal_peminjaman`
-- **Fungsi:** Menampilkan blok jadwal peminjaman aktif pada halaman detail barang dan kalender publik.
-- **Cara Kerja:** Mengambil baris dari `peminjaman` yang berstatus `Disetujui`, `Dipinjam`, dan `Pengembalian`. Mengabstraksi status internal `Pengembalian` menjadi label `Dipinjam` agar sederhana bagi peminjam umum.
-- **Hubungan Tabel:** `peminjaman`.
-- **Dampak:** Peminjam dapat melihat kapan barang tertentu sedang dipinjam orang lain tanpa membocorkan identitas pribadi atau NIM mahasiswa lain (privasi terlindungi).
-
-### 4. `v_peminjaman_detail`
+### 3. `v_peminjaman_detail`
 - **Fungsi:** View terpusat transaksi peminjaman (data peminjam, OKI peminjam, identitas barang, OKI pemilik barang, status logistik pengambilan, hingga alasan penolakan).
 - **Cara Kerja:** Melakukan `JOIN` 6 tabel: `peminjaman p`, `pengguna u` (peminjam), `organisasi uo` (OKI peminjam), `inventaris i`, `organisasi io` (OKI pemilik), `kategori k`, serta `LEFT JOIN pengguna pj` (PJ pemroses).
 - **Hubungan Tabel:** `peminjaman`, `pengguna`, `organisasi`, `inventaris`, `kategori`.
 - **Dampak:** Menghilangkan kebutuhan menulis ulang query JOIN 6 tabel berulang kali di berbagai endpoint API backend. Peminjam cukup memfilter `WHERE nim_peminjam = :nim`, sedangkan PJ memfilter `WHERE id_organisasi_pemilik = :org`.
 
-### 5. `v_pengembalian_detail`
+### 4. `v_pengembalian_detail`
 - **Fungsi:** Menampilkan data alur pengembalian barang, kondisi fisik saat barang kembali, sanksi/denda, serta mendeteksi peminjaman yang telah melewati tenggat (*overdue/Terlambat*).
 - **Cara Kerja:** Menggunakan teknik `UNION ALL`:
   1. Baris aktual dari tabel `pengembalian g` yang berelasi ke `v_peminjaman_detail`.
@@ -58,31 +50,31 @@ Seluruh View dikonfigurasi dengan `security_invoker = true` (atau view aman defa
 - **Hubungan Tabel:** `pengembalian`, `peminjaman`, `pengguna`, `organisasi`, `inventaris`, `kategori`.
 - **Dampak:** Mendeteksi keterlambatan peminjaman secara *real-time* tanpa memerlukan cron job atau worker background terpisah untuk memperbarui status database.
 
-### 6. `v_request_pj_detail`
+### 5. `v_request_pj_detail`
 - **Fungsi:** Menampilkan daftar pengajuan peminjam yang ingin naik peran (*upgrade role*) menjadi Penanggung Jawab OKI.
 - **Cara Kerja:** `JOIN` antara `request_pj r`, `pengguna u` (pemohon), `organisasi o`, dan `LEFT JOIN pengguna pj` (verifikator).
 - **Hubungan Tabel:** `request_pj`, `pengguna`, `organisasi`.
 - **Dampak:** Mempermudah verifikasi surat keputusan/lampiran SK dan rekam jejak persetujuan PJ di satu pintu data.
 
-### 7. `v_request_password_detail`
+### 6. `v_request_password_detail`
 - **Fungsi:** Menyuplai data tabel tiket lupa password pada menu PJ (*Kelola Pengguna > List Request Password*).
 - **Cara Kerja:** `JOIN` tabel `request_password r`, `pengguna u`, `organisasi o`, dan `LEFT JOIN pengguna pj`. Kolom rahasia `token_hash` **dikecualikan** dari query view.
 - **Hubungan Tabel:** `request_password`, `pengguna`, `organisasi`.
 - **Dampak:** Melindungi kerahasiaan token hash dari lapisan presentasi dan mempermudah PJ menghubungi pemohon langsung melalui nomor WhatsApp yang tertera.
 
-### 8. `v_pengguna`
+### 7. `v_pengguna`
 - **Fungsi:** Menampilkan daftar pengguna pada menu *Kelola Pengguna* untuk manajemen status aktif/nonaktif dan peran.
 - **Cara Kerja:** `JOIN` antara tabel `pengguna u` dan `organisasi o`, mengecualikan kolom `password_hash`.
 - **Hubungan Tabel:** `pengguna`, `organisasi`.
 - **Dampak:** Menghilangkan celah kebocoran hash password bcrypt ke lapisan API backend maupun frontend.
 
-### 9. `v_dashboard_peminjam`
+### 8. `v_dashboard_peminjam`
 - **Fungsi:** Menghasilkan 4 metrik kartu status utama (Total Pengajuan, Disetujui, Ditolak, dan Perlu Dikembalikan) pada dashboard peminjam.
 - **Cara Kerja:** Melakukan subquery teragregasi per `NIM` dari tabel `peminjaman`, `request_pj`, dan `pengembalian` menggunakan conditional aggregation `FILTER (WHERE ...)`.
 - **Hubungan Tabel:** `pengguna`, `peminjaman`, `request_pj`, `pengembalian`.
 - **Dampak:** Mengurangi beban panggilan database: dashboard peminjam cukup menjalankan 1 query `SELECT * FROM v_dashboard_peminjam WHERE nim = :nim` alih-alih 5 query terpisah.
 
-### 10. `v_dashboard_pj`
+### 9. `v_dashboard_pj`
 - **Fungsi:** Menyuplai counter notifikasi ringkasan dan angka badge pada menu sidebar PJ (*badge counter*).
 - **Cara Kerja:** Menghitung jumlah record berstatus `Diajukan` atau `Menunggu` per `id_organisasi` pada peminjaman, pengembalian, inventaris, request PJ, dan request password.
 - **Hubungan Tabel:** `organisasi`, `v_peminjaman_detail`, `v_inventaris`, `pengembalian`, `request_pj`, `request_password`.
@@ -90,25 +82,7 @@ Seluruh View dikonfigurasi dengan `security_invoker = true` (atau view aman defa
 
 ---
 
-## 3. Materialized Views (Total: 2)
-
-Materialized View menyimpan hasil kalkulasi query agregat berat langsung ke dalam disk fisik PostgreSQL, sehingga query analitik tidak membebani transaksi operasional (*OLTP*).
-
-### 1. `mv_rekap_peminjaman_bulanan`
-- **Fungsi:** Menyajikan rekapitulasi data manajerial peminjaman per bulan per OKI (total pengajuan, total disetujui, total ditolak, total unit dipinjam, dan total keterlambatan).
-- **Cara Kerja:** Mengelompokkan riwayat peminjaman berdasarkan bulan (`date_trunc('month', p.tanggal_pengajuan)`) dan organisasi pemilik barang menggunakan agregasi kondisional `COUNT(*) FILTER (...)`. Dilengkapi indeks unik `uq_mv_rekap ON (id_organisasi_pemilik, bulan)`.
-- **Hubungan Tabel:** `peminjaman`, `inventaris`, `organisasi`, `pengembalian`.
-- **Dampak:** Laporan bulanan dapat dibuka dalam waktu < 5 ms tanpa melakukan *full table scan* terhadap ribuan baris riwayat peminjaman.
-
-### 2. `mv_barang_terpopuler`
-- **Fungsi:** Menentukan peringkat (*ranking*) inventaris yang paling diminati per organisasi pemilik untuk analisis utilisasi aset OKI.
-- **Cara Kerja:** Menghitung frekuensi peminjaman dan total unit terpakai dengan window function `RANK() OVER (PARTITION BY i.id_organisasi ORDER BY COUNT(p.id_peminjaman) DESC)`. Dilengkapi indeks unik `uq_mv_populer ON (id_inventaris)`.
-- **Hubungan Tabel:** `inventaris`, `kategori`, `peminjaman`.
-- **Dampak:** Menghindari kalkulasi sorting/agregasi peringkat yang berat secara live saat admin/PJ membuka halaman analitik.
-
----
-
-## 4. Triggers (Total: 16) & Trigger Functions (Total: 10)
+## 3. Triggers (Total: 16) & Trigger Functions (Total: 10)
 
 Trigger di PinjemDulu berfungsi sebagai **benteng pertahanan integritas bisnis tingkat pertama (*database-enforced rules*)**, memastikan data tetap valid meskipun terjadi kesalahan dari kode API atau interaksi langsung.
 
@@ -133,7 +107,7 @@ Trigger di PinjemDulu berfungsi sebagai **benteng pertahanan integritas bisnis t
 
 ---
 
-## 5. Functions & Stored Procedures (Total: 34)
+## 4. Functions & Stored Procedures (Total: 34)
 
 Semua proses bisnis dibungkus ke dalam fungsi/stored procedure di basis data untuk menjamin keamanan ACID dan kompatibilitas panggilan API backend (`SELECT sp_xxx(...)` / RPC).
 
@@ -165,7 +139,7 @@ Semua proses bisnis dibungkus ke dalam fungsi/stored procedure di basis data unt
 
 ---
 
-### B. Business Stored Procedures (17 Fungsi `sp_*` + 1 `CALL`)
+### B. Business Stored Procedures (17 Fungsi `sp_*`)
 
 #### Kelompok Autentikasi & Reset Password
 - **`sp_ubah_password(p_nim, p_password_lama, p_password_baru)`**  
@@ -213,13 +187,9 @@ Semua proses bisnis dibungkus ke dalam fungsi/stored procedure di basis data unt
 - **`sp_proses_request_pj(p_id_request, p_pj_nim, p_aksi, p_alasan)`**  
   *Fungsi:* PJ memverifikasi permohonan; jika disetujui, trigger otomatis menaikkan role pemohon.
 
-#### Kelompok Laporan & Pemeliharaan
-- **`sp_refresh_laporan()` (Native Procedure: `CALL sp_refresh_laporan()`)**  
-  *Fungsi:* Menjalankan perintah `REFRESH MATERIALIZED VIEW CONCURRENTLY` pada `mv_rekap_peminjaman_bulanan` dan `mv_barang_terpopuler`. Dijadwalkan otomatis setiap 30 menit melalui `pg_cron` atau dipanggil manual melalui endpoint `/api/laporan/refresh`.
-
 ---
 
-## 6. Dampak Sistemik Terhadap Arsitektur Aplikasi PinjemDulu
+## 5. Dampak Sistemik Terhadap Arsitektur Aplikasi PinjemDulu
 
 1. **Jaminan Integritas Data Tanpa Celah (*Zero Business-Logic Bypass*):**  
    Aturan penting seperti benturan kuota harian, rentang maksimal 14 hari, pelarangan peminjaman barang rusak, dan transisi status tidak hanya diperiksa di antarmuka web, melainkan dijamin mutlak oleh Trigger dan Stored Procedure basis data.
@@ -228,6 +198,6 @@ Semua proses bisnis dibungkus ke dalam fungsi/stored procedure di basis data unt
 3. **Pemberian Hak Akses & Isolasi Organisasi Multi-Tenant:**  
    Setiap stored procedure PJ diproteksi oleh `fn_pastikan_pj()`. Seorang PJ dari HMTI tidak akan pernah bisa memodifikasi inventaris, menyetujui peminjaman, atau mengubah status pengguna milik HIMASISFO.
 4. **Performa Agregasi & Efisiensi Beban I/O:**  
-   Pemisahan beban operasional (OLTP) dengan beban analitik (OLAP) menggunakan *Materialized Views* menjamin dashboard laporan manajerial terbuka instan tanpa memperlambat transaksi peminjaman aktif.
+   Query multi-tabel yang kompleks dipusatkan pada *Views* terindeks dan *stored function*, sehingga data dashboard, katalog, dan riwayat tersaji ringkas tanpa membebani transaksi peminjaman aktif.
 5. **Audit Trail Otomatis (*Traceability*):**  
    Setiap pergeseran siklus hidup transaksi tercatat otomatis ke `log_aktivitas` oleh trigger generik, memudahkan investigasi jika terjadi sengketa fisik barang antar-mahasiswa.

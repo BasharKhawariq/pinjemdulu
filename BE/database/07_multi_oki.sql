@@ -74,35 +74,7 @@ COMMENT ON COLUMN public.pengguna.id_organisasi IS 'DEPRECATED: dipindahkan ke a
 COMMENT ON COLUMN public.pengguna.role IS 'DEPRECATED: dipindahkan ke anggota_organisasi.role; akan dihapus setelah Tahap 2';
 COMMENT ON COLUMN public.pengguna.status_akun IS 'DEPRECATED: dipindahkan ke anggota_organisasi.status_aktif; akan dihapus setelah Tahap 2';
 
--- 3. Perbarui view (pertahankan urutan & nama kolom lama agar CREATE OR REPLACE aman)
--- v_jadwal_peminjaman pada DB lama masih berbentuk 7 kolom (berakhir `status`), sehingga
--- CREATE OR REPLACE gagal dengan 42P16 (tidak boleh mengubah nama/urutan kolom existing).
--- View tidak menyimpan data dan tidak memiliki objek dependen, jadi aman di-DROP lalu
--- dibuat ulang di dalam transaksi yang sama.
-DROP VIEW IF EXISTS public.v_jadwal_peminjaman;
-CREATE OR REPLACE VIEW public.v_jadwal_peminjaman
-WITH (security_invoker = true) AS
-SELECT p.id_inventaris,
-       p.id_peminjaman,
-       p.tgl_mulai,
-       p.tgl_selesai,
-       p.keperluan,
-       p.jumlah_pinjam,
-       uo.singkatan AS oki_peminjam,
-       uo.logo_path AS logo_peminjam,
-       CASE
-         WHEN p.status IN ('Dipinjam', 'Pengembalian') AND p.tgl_selesai < public.fn_hari_ini() THEN 'Terlambat'
-         WHEN p.status = 'Pengembalian' THEN 'Dipinjam'
-         ELSE p.status::text
-       END AS status
-FROM public.peminjaman p
-JOIN public.organisasi uo ON uo.id_organisasi = p.id_organisasi_peminjam
-WHERE p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian');
-
--- View ini dibuat ulang dari nol sehingga ACL-nya hilang; terapkan ulang hak akses
--- agar konsisten dengan view lain (hanya service_role yang boleh mengakses).
-REVOKE ALL ON public.v_jadwal_peminjaman FROM PUBLIC, anon, authenticated;
-GRANT ALL ON public.v_jadwal_peminjaman TO service_role;
+-- 3. Perbarui view (CREATE OR REPLACE; nama & urutan kolom lama dipertahankan)
 
 CREATE OR REPLACE VIEW public.v_peminjaman_detail
 WITH (security_invoker = true) AS

@@ -318,20 +318,7 @@ WHERE i.deleted_at IS NULL;
 CREATE VIEW v_katalog_inventaris WITH (security_invoker = true) AS
 SELECT * FROM v_inventaris WHERE kondisi = 'Baik';
 
--- 5.3 Jadwal peminjaman pada halaman detail barang
-CREATE VIEW v_jadwal_peminjaman WITH (security_invoker = true) AS
-SELECT p.id_inventaris, p.id_peminjaman, p.tgl_mulai, p.tgl_selesai, p.keperluan, p.jumlah_pinjam,
-       uo.singkatan AS oki_peminjam, uo.logo_path AS logo_peminjam,
-       CASE
-         WHEN p.status IN ('Dipinjam', 'Pengembalian') AND p.tgl_selesai < fn_hari_ini() THEN 'Terlambat'
-         WHEN p.status = 'Pengembalian' THEN 'Dipinjam'
-         ELSE p.status::text
-       END AS status
-FROM peminjaman p
-JOIN organisasi uo ON uo.id_organisasi = p.id_organisasi_peminjam
-WHERE p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian');
-
--- 5.4 Detail peminjaman: dipakai Peminjam (filter nim_peminjam) dan PJ (filter id_organisasi_pemilik)
+-- 5.3 Detail peminjaman: dipakai Peminjam (filter nim_peminjam) dan PJ (filter id_organisasi_pemilik)
 CREATE VIEW v_peminjaman_detail WITH (security_invoker = true) AS
 SELECT p.id_peminjaman,
        p.nim AS nim_peminjam, u.nama_pengguna AS nama_peminjam,
@@ -350,7 +337,7 @@ JOIN inventaris i ON i.id_inventaris = p.id_inventaris
 JOIN organisasi oo ON oo.id_organisasi = i.id_organisasi
 LEFT JOIN pengguna pj ON pj.nim = p.diproses_oleh;
 
--- 5.5 Pengembalian: baris tabel + peminjaman Dipinjam yang lewat tenggat => 'Terlambat'
+-- 5.4 Pengembalian: baris tabel + peminjaman Dipinjam yang lewat tenggat => 'Terlambat'
 CREATE VIEW v_pengembalian_detail WITH (security_invoker = true) AS
 SELECT g.id_pengembalian, d.id_peminjaman, d.nim_peminjam, d.nama_peminjam, d.oki_peminjam,
        d.id_organisasi_pemilik, d.oki_pemilik, d.nama_barang, d.jumlah_pinjam,
@@ -377,7 +364,7 @@ FROM v_peminjaman_detail d
 JOIN pengguna u ON u.nim = d.nim_peminjam
 WHERE d.status = 'Dipinjam' AND d.tgl_selesai < fn_hari_ini();
 
--- 5.6 Pengajuan PJ (Peminjam: filter nim_pemohon; PJ: filter id_organisasi_pemohon)
+-- 5.5 Pengajuan PJ (Peminjam: filter nim_pemohon; PJ: filter id_organisasi_pemohon)
 CREATE VIEW v_request_pj_detail WITH (security_invoker = true) AS
 SELECT r.id_request, r.nim AS nim_pemohon, u.nama_pengguna AS nama_pemohon,
        r.id_organisasi_pemohon, o.singkatan AS oki_pemohon, o.logo_path,
@@ -389,7 +376,7 @@ JOIN pengguna u ON u.nim = r.nim
 JOIN organisasi o ON o.id_organisasi = r.id_organisasi_pemohon
 LEFT JOIN pengguna pj ON pj.nim = r.diproses_oleh;
 
--- 5.7 Request password (tab List Request Password)
+-- 5.6 Request password (tab List Request Password)
 CREATE VIEW v_request_password_detail WITH (security_invoker = true) AS
 SELECT r.id_request_password, r.nim, u.nama_pengguna, ao.id_organisasi AS id_organisasi_pemohon,
        o.singkatan AS oki_pemohon, r.no_whatsapp, r.tanggal_request, r.status,
@@ -401,7 +388,7 @@ JOIN anggota_organisasi ao
  AND (ao.status_aktif OR r.status = 'Dikonfirmasi')
 JOIN organisasi o ON o.id_organisasi = ao.id_organisasi;
 
--- 5.8 Daftar pengguna TANPA password_hash (Kelola Pengguna)
+-- 5.7 Daftar pengguna TANPA password_hash (Kelola Pengguna)
 CREATE VIEW v_pengguna AS
 SELECT u.nim, u.nama_pengguna, u.no_whatsapp, ao.id_organisasi, o.nama_organisasi, o.singkatan, o.logo_path,
        ao.role, ao.status_aktif AS status_akun
@@ -410,7 +397,7 @@ JOIN pengguna u ON u.nim = ao.nim
 JOIN organisasi o ON o.id_organisasi = ao.id_organisasi;
 ALTER VIEW v_pengguna SET (security_invoker = true);
 
--- 5.9 Kartu ringkasan Dashboard Peminjam (satu baris per (NIM, OKI))
+-- 5.8 Kartu ringkasan Dashboard Peminjam (satu baris per (NIM, OKI))
 CREATE VIEW v_dashboard_peminjam WITH (security_invoker = true) AS
 SELECT ao.nim,
        pm.total::integer        AS total_peminjaman,
@@ -435,7 +422,7 @@ CROSS JOIN LATERAL (
   JOIN peminjaman p ON p.id_peminjaman = g.id_peminjaman
   WHERE g.nim_peminjam = ao.nim AND p.id_organisasi_peminjam = ao.id_organisasi) pg;
 
--- 5.10 Kartu ringkasan Dashboard PJ + angka badge sidebar (satu baris per OKI)
+-- 5.9 Kartu ringkasan Dashboard PJ + angka badge sidebar (satu baris per OKI)
 CREATE VIEW v_dashboard_pj WITH (security_invoker = true) AS
 SELECT o.id_organisasi,
   (SELECT COUNT(*) FROM v_peminjaman_detail d WHERE d.id_organisasi_pemilik = o.id_organisasi AND d.status = 'Diajukan')::integer AS pengajuan,
@@ -684,7 +671,6 @@ CREATE TRIGGER trg_log_request_pass AFTER INSERT OR UPDATE OF status ON request_
 -- 7. STORED PROCEDURE (fungsi plpgsql, dipanggil BE: SELECT sp_xxx(...))
 --    Catatan: PostgREST/Supabase rpc() hanya bisa memanggil FUNCTION, bukan
 --    CREATE PROCEDURE; karena itu proses bisnis ditulis sebagai fungsi.
---    CREATE PROCEDURE sungguhan ada di bagian 8 (sp_refresh_laporan).
 -- ---------------------------------------------------------------------
 
 -- 7.1 Autentikasi -----------------------------------------------------
@@ -1147,51 +1133,7 @@ BEGIN
 END $$;
 
 -- ---------------------------------------------------------------------
--- 8. MATERIALIZED VIEW (laporan/dashboard manajerial untuk mata kuliah SIM)
---    Data historis agregat yang berat & boleh "agak lama" => di-cache.
---    Angka real-time (badge, kartu dashboard, kalender) TIDAK memakai MV.
--- ---------------------------------------------------------------------
-CREATE MATERIALIZED VIEW mv_rekap_peminjaman_bulanan AS
-SELECT i.id_organisasi AS id_organisasi_pemilik, o.singkatan AS oki_pemilik,
-       date_trunc('month', p.tanggal_pengajuan)::date AS bulan,
-       COUNT(*)::integer AS total_pengajuan,
-       COUNT(*) FILTER (WHERE p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian', 'Selesai'))::integer AS total_disetujui,
-       COUNT(*) FILTER (WHERE p.status = 'Ditolak')::integer AS total_ditolak,
-       COALESCE(SUM(p.jumlah_pinjam) FILTER (WHERE p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian', 'Selesai')), 0)::integer AS total_unit_dipinjam,
-       COUNT(*) FILTER (WHERE g.tanggal_pengembalian > p.tgl_selesai)::integer AS total_dikembalikan_terlambat
-FROM peminjaman p
-JOIN inventaris i ON i.id_inventaris = p.id_inventaris
-JOIN organisasi o ON o.id_organisasi = i.id_organisasi
-LEFT JOIN pengembalian g ON g.id_peminjaman = p.id_peminjaman AND g.status = 'Dikembalikan'
-GROUP BY i.id_organisasi, o.singkatan, date_trunc('month', p.tanggal_pengajuan);
-CREATE UNIQUE INDEX uq_mv_rekap ON mv_rekap_peminjaman_bulanan (id_organisasi_pemilik, bulan);
-
-CREATE MATERIALIZED VIEW mv_barang_terpopuler AS
-SELECT i.id_inventaris, i.nama_barang, k.nama_kategori, i.id_organisasi AS id_organisasi_pemilik,
-       COUNT(p.id_peminjaman)::integer AS total_peminjaman,
-       COALESCE(SUM(p.jumlah_pinjam), 0)::integer AS total_unit_dipinjam,
-       RANK() OVER (PARTITION BY i.id_organisasi ORDER BY COUNT(p.id_peminjaman) DESC)::integer AS peringkat
-FROM inventaris i
-JOIN kategori k ON k.id_kategori = i.id_kategori
-LEFT JOIN peminjaman p ON p.id_inventaris = i.id_inventaris
-                      AND p.status IN ('Disetujui', 'Dipinjam', 'Pengembalian', 'Selesai')
-WHERE i.deleted_at IS NULL
-GROUP BY i.id_inventaris, k.id_kategori, k.nama_kategori;
-CREATE UNIQUE INDEX uq_mv_populer ON mv_barang_terpopuler (id_inventaris);
-
--- PROCEDURE sungguhan (dipanggil: CALL sp_refresh_laporan();)
-CREATE PROCEDURE sp_refresh_laporan()
-LANGUAGE plpgsql AS $$
-BEGIN
-  REFRESH MATERIALIZED VIEW CONCURRENTLY mv_rekap_peminjaman_bulanan;
-  REFRESH MATERIALIZED VIEW CONCURRENTLY mv_barang_terpopuler;
-END $$;
-
--- Jadwal otomatis (aktifkan ekstensi pg_cron di Dashboard Supabase > Database > Extensions):
--- SELECT cron.schedule('refresh-laporan-pinjemdulu', '*/30 * * * *', 'CALL public.sp_refresh_laporan()');
-
--- ---------------------------------------------------------------------
--- 9. KEAMANAN: RLS aktif tanpa policy + cabut akses anon/authenticated.
+-- 8. KEAMANAN: RLS aktif tanpa policy + cabut akses anon/authenticated.
 --    BE (koneksi Postgres langsung / service_role) tidak terpengaruh.
 -- ---------------------------------------------------------------------
 DO $$
@@ -1214,7 +1156,7 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL ROUTINES  IN SCHEMA public TO service_role;
 
 -- ---------------------------------------------------------------------
--- 10. DATA UJI (realistis; tanggal RELATIF terhadap hari ini WIB)
+-- 9. DATA UJI (realistis; tanggal RELATIF terhadap hari ini WIB)
 --     Trigger validasi pada 4 tabel transaksi dimatikan sementara karena data
 --     historis (tanggal lampau) memang tidak lolos aturan H+2. Seluruhnya dalam
 --     satu transaksi: jika gagal, trigger otomatis kembali aktif (rollback).
@@ -1402,5 +1344,3 @@ ALTER TABLE request_pj        ENABLE TRIGGER USER;
 ALTER TABLE request_password  ENABLE TRIGGER USER;
 
 COMMIT;
-
-CALL sp_refresh_laporan();

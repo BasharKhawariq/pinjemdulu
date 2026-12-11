@@ -15,6 +15,7 @@
 
 import { html, raw } from '../ui/html.js';
 import { renderIcon } from '../ui/icons.js';
+import { renderEmptyState } from '../ui/empty-state.js';
 import { buttonClass, iconButtonClass, cn } from '../ui/classes.js';
 import { renderModal } from '../ui/modal.js';
 import { RangeCalendar, renderRangeCalendarTrigger } from '../ui/range-calendar.js';
@@ -219,7 +220,7 @@ export function render(props = {}) {
 
   if (loading) {
     return html`
-      <div class="pd-page-in mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:px-8">
+      <div class="pd-page-in w-full">
         <div class="mb-6 h-10 w-56 rounded-xl bg-muted/60 animate-pulse"></div>
         <div class="h-72 rounded-3xl border border-border bg-card p-6 animate-pulse"></div>
       </div>
@@ -228,7 +229,7 @@ export function render(props = {}) {
 
   if (error) {
     return html`
-      <div class="pd-page-in mx-auto max-w-3xl px-4 py-12 text-center sm:px-6 lg:px-8">
+      <div class="pd-page-in w-full py-12 text-center">
         <div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
           ${renderIcon('AlertCircle', 'h-7 w-7')}
         </div>
@@ -243,32 +244,26 @@ export function render(props = {}) {
   }
 
   const header = html`
-    <div class="mb-6 flex items-center gap-3">
-      <span class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-        ${renderIcon('ShoppingCart', 'h-5 w-5')}
-      </span>
-      <div class="min-w-0">
-        <h1 class="text-xl font-semibold text-foreground sm:text-2xl">Keranjang Peminjaman</h1>
-        <p class="text-sm text-muted-foreground">
-          ${items.length} barang siap diajukan dalam satu pengajuan.
-        </p>
-      </div>
+    <div class="mb-6">
+      <h1 class="text-2xl font-semibold tracking-tight text-zinc-900 sm:text-3xl">Keranjang Peminjaman</h1>
+      <p class="mt-1 text-sm text-zinc-500">
+        ${items.length} barang siap diajukan dalam satu pengajuan.
+      </p>
     </div>
   `;
 
   if (items.length === 0) {
     return html`
-      <div class="pd-page-in mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:px-8">
+      <div class="pd-page-in w-full">
         ${header}
-        <div class="rounded-3xl border border-dashed border-border bg-card p-10 text-center">
-          <div class="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-zinc-100 text-zinc-400">
-            ${renderIcon('ShoppingCart', 'h-8 w-8')}
-          </div>
-          <h2 class="text-lg font-semibold text-foreground">Keranjang masih kosong</h2>
-          <p class="mx-auto mt-2 max-w-sm text-sm text-muted-foreground">
-            Tambahkan barang dari katalog untuk mengajukan beberapa peminjaman sekaligus.
-          </p>
-          <div class="mt-6 flex justify-center">
+        <div class="rounded-3xl border border-dashed border-border bg-card">
+          ${raw(
+            renderEmptyState({
+              classContainer: 'py-10',
+              message: 'Keranjang masih kosong. Tambahkan barang dari katalog untuk mengajukan beberapa peminjaman sekaligus.',
+            })
+          )}
+          <div class="flex justify-center pb-10">
             <a href="#/inventaris" class="${buttonClass({ variant: 'default' })} rounded-xl">Jelajahi Katalog</a>
           </div>
         </div>
@@ -293,7 +288,7 @@ export function render(props = {}) {
     !formState.endDate;
 
   return html`
-    <div class="pd-page-in mx-auto w-full max-w-3xl px-4 py-6 sm:px-6 lg:px-8">
+    <div class="pd-page-in w-full">
       ${header}
 
       <div class="space-y-3">${cards}</div>

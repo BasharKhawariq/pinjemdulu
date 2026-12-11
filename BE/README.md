@@ -56,4 +56,3 @@ Untuk unggah berkas, pastikan `upload_max_filesize` dan `post_max_size` di `php.
 
 - Koneksi database: pakai koneksi langsung atau Session pooler (port 5432).
 - Lampiran surat PJ menerima JPG/PNG/PDF; foto barang dan foto kondisi hanya JPG/PNG. Ubah `MIME_LAMPIRAN` di `src/storage.php` bila ingin membatasi.
-- Segarkan laporan otomatis dengan pg_cron (perintahnya ada di komentar `01_skema_final.sql`) atau manual lewat `POST /api/laporan/refresh`.

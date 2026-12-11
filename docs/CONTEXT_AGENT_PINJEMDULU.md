@@ -14,14 +14,14 @@ PinjemDulu adalah aplikasi peminjaman inventaris antar Organisasi Kemahasiswaan
 (OKI) Polinema. Peminjam mencari inventaris, mengajukan peminjaman, dan mengelola
 pengajuan/pengembalian miliknya. Penanggung Jawab Inventaris (PJ) mengelola
 inventaris dan kategori OKI-nya, memproses peminjaman/pengembalian, pengajuan PJ,
-pengguna, serta laporan.
+serta pengguna.
 
 Peran utama:
 
 - `Peminjam`: katalog inventaris, dashboard peminjam, pengajuan peminjaman,
   pengembalian, pengajuan menjadi PJ, profil, dan tata tertib.
 - `Penanggung Jawab`: dashboard PJ dan fitur peminjaman, pengembalian,
-  inventaris, kategori, pengajuan PJ, pengguna, laporan, profil, serta tata
+  inventaris, kategori, pengajuan PJ, pengguna, profil, serta tata
   tertib. Data pengelolaan dibatasi ke OKI PJ tersebut.
 
 ## 2. Struktur Repository
