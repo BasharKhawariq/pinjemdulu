@@ -385,7 +385,7 @@ export function render(props = {}) {
 
           <div class="flex items-center justify-end gap-3 border-t border-border pt-5">
             <a href="#/inventaris" class="${cn(buttonClass({ variant: 'outline' }), 'rounded-xl px-5')}">
-              Lanjut Belanja
+              Kembali
             </a>
             <button
               type="button"

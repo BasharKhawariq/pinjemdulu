@@ -135,6 +135,13 @@ test('RangeCalendar: merender kalender rentang yang ringkas tanpa legenda/ketera
   assert.ok(content.includes('aria-live="polite"'));
   assert.ok(content.includes('data-action="terapkan"'));
   assert.ok(content.includes('data-action="tutup"'));
+  const cancelButtonClasses = content.match(/data-action="tutup"[\s\S]*?class="([^"]+)"/)?.[1] || '';
+  const applyButtonClasses = content.match(/data-action="terapkan"[\s\S]*?class="([^"]+)"/)?.[1] || '';
+  for (const classes of [cancelButtonClasses, applyButtonClasses]) {
+    assert.match(classes, /\bh-11\b/);
+    assert.match(classes, /\bpx-5\b/);
+    assert.match(classes, /\bpy-2\.5\b/);
+  }
   assert.equal(content.includes('Legenda kalender'), false);
   assert.equal(content.includes('Pilih rentang tanggal'), false);
   assert.equal(content.includes('data-action="reset-pilihan"'), false);

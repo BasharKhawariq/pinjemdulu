@@ -295,7 +295,7 @@ export class RangeCalendar {
         <button
           type="button"
           data-action="tutup"
-          class="${buttonClass({ variant: 'outline', size: 'sm' })} button-hover-soft-red"
+          class="${buttonClass({ variant: 'outline' })} button-hover-soft-red"
         >
           Batal
         </button>
@@ -303,7 +303,7 @@ export class RangeCalendar {
           type="button"
           data-action="terapkan"
           ${!selesaiTerpilih ? raw('disabled') : ''}
-          class="${buttonClass({ variant: 'default', size: 'lg' })} button-hover-soft-primary disabled:opacity-40"
+          class="${buttonClass({ variant: 'default' })} button-hover-soft-primary disabled:opacity-40"
         >
           Terapkan
         </button>
