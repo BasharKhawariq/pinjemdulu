@@ -1,0 +1,144 @@
+{
+  "searchInput": {
+    "xPct": 38.81,
+    "yPct": 23.44,
+    "leftPct": 19.25,
+    "topPct": 21,
+    "wPct": 39.13,
+    "hPct": 4.89
+  },
+  "proyektorCard": {
+    "xPct": 28.66,
+    "yPct": 50.86,
+    "leftPct": 19.25,
+    "topPct": 28.57,
+    "wPct": 18.81,
+    "hPct": 44.58
+  },
+  "detailInfoRows": [
+    {
+      "text": "Ketersediaan Unit 2 dari 2 Per 18 Des 2026",
+      "leftPct": 20.31,
+      "topPct": 65.02,
+      "wPct": 39.56,
+      "hPct": 3.78
+    },
+    {
+      "text": "Kondisi Baik",
+      "leftPct": 20.31,
+      "topPct": 69.46,
+      "wPct": 39.56,
+      "hPct": 2.89
+    },
+    {
+      "text": "Ketersediaan Tersedia",
+      "leftPct": 20.31,
+      "topPct": 73.02,
+      "wPct": 39.56,
+      "hPct": 2.89
+    },
+    {
+      "text": "Pemilik Inventaris BBEM",
+      "leftPct": 20.31,
+      "topPct": 76.57,
+      "wPct": 39.56,
+      "hPct": 2.67
+    }
+  ],
+  "jadwalSection": {
+    "xPct": 79.97,
+    "yPct": 58.61,
+    "leftPct": 61.68,
+    "topPct": 16.33,
+    "wPct": 36.57,
+    "hPct": 84.55
+  },
+  "btnAjukanScrolled": {
+    "xPct": 40.09,
+    "yPct": 82.77,
+    "leftPct": 20.31,
+    "topPct": 80.77,
+    "wPct": 39.56,
+    "hPct": 4
+  },
+  "calTrigger": {
+    "xPct": 58.75,
+    "yPct": 84.44,
+    "leftPct": 23.81,
+    "topPct": 82,
+    "wPct": 69.88,
+    "hPct": 4.89
+  },
+  "btnKirimForm": {
+    "xPct": 88.56,
+    "yPct": 112.56,
+    "leftPct": 83.42,
+    "topPct": 110.11,
+    "wPct": 10.26,
+    "hPct": 4.89
+  },
+  "calDay18": {
+    "xPct": 52.75,
+    "yPct": 49.04,
+    "leftPct": 51.38,
+    "topPct": 46.6,
+    "wPct": 2.75,
+    "hPct": 4.89
+  },
+  "calDay20": {
+    "xPct": 58.25,
+    "yPct": 48.89,
+    "leftPct": 56.88,
+    "topPct": 46.44,
+    "wPct": 2.75,
+    "hPct": 4.89
+  },
+  "calApply": {
+    "xPct": 56.91,
+    "yPct": 73.1,
+    "leftPct": 53.01,
+    "topPct": 70.43,
+    "wPct": 7.8,
+    "hPct": 5.33
+  },
+  "tabDisetujui": {
+    "xPct": 29.58,
+    "yPct": 28.56,
+    "leftPct": 26.96,
+    "topPct": 26.56,
+    "wPct": 5.24,
+    "hPct": 4
+  },
+  "tabDipinjam": {
+    "xPct": 35.16,
+    "yPct": 28.56,
+    "leftPct": 32.45,
+    "topPct": 26.56,
+    "wPct": 5.41,
+    "hPct": 4
+  },
+  "firstInfoBtn": {
+    "xPct": 93,
+    "yPct": 53.91,
+    "leftPct": 92,
+    "topPct": 52.13,
+    "wPct": 2,
+    "hPct": 3.56
+  },
+  "pjApproveBtn": {
+    "xPct": 91.75,
+    "yPct": 47.24,
+    "leftPct": 90.75,
+    "topPct": 45.47,
+    "wPct": 2,
+    "hPct": 3.56
+  },
+  "pjWaBtn": {
+    "xPct": 91.77,
+    "yPct": 66.29,
+    "leftPct": 90.77,
+    "topPct": 64.51,
+    "wPct": 2,
+    "hPct": 3.56
+  }
+}
